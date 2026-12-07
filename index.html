@@ -803,7 +803,10 @@ function wordClockLeft() {
   return min;
 }
 // #Draw #Game | uses: settings (incl. suicide), store.owed, game.perf, game.betMsg, wordClockLeft | used by: drawStatus
-function statusText() {
+function statusText() { return statusParts().join('   \u00b7   '); }
+// #Draw #Game | uses: settings, game.perf, game.betMsg, store.owed, wordClockLeft | used by: statusText, drawStatus
+// The separate items shown in the status window, in order.
+function statusParts() {
   const p = game.perf, parts = [];
   if (settings.missLimit) parts.push(`Misses left ${Math.max(0, settings.missLimit - p.misses)}`);
   if (settings.rateFloor) {
@@ -814,15 +817,41 @@ function statusText() {
   if (settings.suicide) parts.unshift('SUICIDE');   // always shown while on
   if (store.owed > 0) parts.unshift(`Owed: ${store.owed}`);   // #Loan: always shown while anything is owed
   if (game.betMsg) parts.unshift(game.betMsg);   // #Bet: last settle / buy / bet message
-  return parts.join('   \u00b7   ');
+  return parts;
 }
-// #Draw #Game | uses: STATUS, drawFrame, textAll, statusText | used by: drawScene
+// #Draw #Game | uses: STATUS, drawFrame, textAll, statusParts, fitStatus, font, PAL | used by: drawScene
 // Restrictor status window: bottom-centre during play, only when a restrictor is on.
 function drawStatus(T) {
-  const t = statusText();
-  if (!t) return;
+  const parts = statusParts();
+  if (!parts.length) return;
   drawFrame(T, STATUS.x, STATUS.y, STATUS.w, STATUS.h);
-  textAll(T, t, STATUS.x + STATUS.w / 2, STATUS.y + 30, font(STATUS.w < 500 ? 16 : 20, true), PAL.amber, null, 'center', 1);
+  const L = fitStatus(T, parts, STATUS.w - 28, STATUS.h - 12);
+  L.lines.forEach((ln, k) => textAll(T, ln, STATUS.x + STATUS.w / 2, STATUS.y + STATUS.h / 2 + (k - (L.lines.length - 1) / 2) * L.px * 1.08,
+    font(L.px, true), PAL.amber, null, 'center', 1));
+}
+// #Draw | uses: font | used by: drawStatus
+// Fits the status items inside the window: one line as large as fits (20 px down to 14), else two lines
+// (16 down to 11), else three (13 down to 9). Lines break only between items, where the lines come out most even. Returns { lines, px }.
+function fitStatus(T, parts, maxW, maxH) {
+  const SEP = '   \u00b7   ', c = T.col;
+  parts = parts.flatMap(q => q.split(SEP));   // a message that already holds several items can break between them too
+  const width = (str, px) => { c.font = font(px, true); return c.measureText(str).width + str.length; };   // + 1 px letter spacing each
+  const split = n => {                    // n lines, items kept whole: tries every place to break, keeps the narrowest widest line
+    const m = parts.length, line = (i, j) => parts.slice(i, j).join(SEP);
+    let best = null, bestW = Infinity;
+    for (let i = 1; i < m; i++) for (let j = n === 3 ? i + 1 : m; j < m || (n === 2 && j === m); j++) {
+      const ls = n === 2 ? [line(0, i), line(i, m)] : [line(0, i), line(i, j), line(j, m)];
+      const w = Math.max(...ls.map(l => width(l, 12)));
+      if (w < bestW) { bestW = w; best = ls; }
+    }
+    return best || [parts.join(SEP)];
+  };
+  for (const [n, hi, lo] of [[1, 20, 14], [2, 16, 11], [3, 13, 9]]) {
+    if (n > parts.length) break;
+    const lines = n === 1 ? [parts.join(SEP)] : split(n);
+    for (let px = hi; px >= lo; px--) if (px * 1.08 * n <= maxH && lines.every(l => width(l, px) <= maxW)) return { lines, px };
+  }
+  const lines = split(Math.min(3, parts.length)); return { lines, px: 9 };   // last resort: smallest size
 }
 // #Game | uses: settings | used by: drawOver
 function failText(reason) {
