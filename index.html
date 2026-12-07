@@ -1060,7 +1060,7 @@ function onMove(e) {
   const cv = mode === 'gl' ? stage : flat;
   cv.style.cursor = drag ? 'grabbing' : (p.ok && (hitButton(p) || (game.screen === 'play' && !game.over && hitTile(p)))) ? 'pointer' : 'default';
 }
-// #Input #Game | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, spawnChips, sfx, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
+// #Input #Game | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, saveChips, spawnChips, sfx, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
 // Drop rules: right letter on an empty cell = locks in for good and glows red hot (glowAt);
 // wrong letter, a filled cell, or anywhere else = straight back to its home spot in the tray.
 // #Bet word: any letter stays where dropped (a filled bet cell sends its old letter back to the tray).
@@ -1088,7 +1088,7 @@ function onUp(e) {
     pf.hits++; pf.streak++; pf.streakBest = Math.max(pf.streakBest, pf.streak);
     sfx('ding', { step: pf.streak - 1 });
     if (box.firstAt == null) box.firstAt = gameNow();   // a word's time runs from its first locked letter
-    game.chips++;                                       // #Bet: every right letter earns a chip (every game)
+    game.chips++; saveChips();                          // #Bet: every right letter earns a chip (every game), saved at once
     { const cc = lay.cells[c.b][c.i]; spawnChips('in', 1, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: one flies to CHIPS
   } else {
     if (c && box.cells[c.i] == null) { game.perf.misses++; game.perf.streak = 0; sfx('thunk'); }   // wrong letter on an empty cell = miss
@@ -1135,12 +1135,14 @@ function dealBoard() {
   layoutBoard();
   console.log(`[WordGame] Board ${game.board}: ${n} words, ${game.tiles.length} letters`);
 }
-// #Game | uses: words, settings, game, newPerf, dealBoard, layoutPlay, markAll | used by: Start button, Play Again
+// #Game | uses: words, settings, game, newPerf, store.chips, storeOK, dealBoard, layoutPlay, markAll | used by: Start button, Play Again
 function startGame() {
   if (words[settings.level].length === 0) return;
   Object.assign(game, { screen: 'play', score: 0, board: 0, spelled: 0, over: null, used: new Set(), shownSec: settings.time,
-    perf: newPerf(), perfOpen: false, chips: 0, betMsg: '', betPhase: settings.betting });   // #Bet: one-time opening phase
-  flyChips.length = 0;   // #Bet: chips start at 0 every game
+    perf: newPerf(), perfOpen: false, chips: store.chips || 0, betMsg: '', betPhase: settings.betting });   // chips come from the saved bank; #Bet: one-time opening phase
+  flyChips.length = 0;
+  game.betMsg = `Chips carried over: ${game.chips}`;   // provenance: what this game started with, on screen
+  console.log(`[WordGame] Game start: chips ${game.chips} taken from the saved bank (store.chips = ${store.chips}, browser saving ${storeOK ? 'working' : 'NOT working'})`);
   game.endAt = settings.timed ? performance.now() + settings.time * 1000 : 0;
   drag = null;
   dealBoard();
@@ -1409,10 +1411,11 @@ function toggleBet(b) {
   console.log(`[WordGame] ${game.betMsg} (chips ${game.chips})`);
   layoutPlay(); markAll();
 }
-// #Bet | uses: game, settings, BET_WIN, WRONG_COST, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
+// #Bet | uses: game, settings, BET_WIN, WRONG_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
 // The reveal: ends the one-time betting phase for this game (lights gone, hints back, can't be switched on again).
-// Each bet word: all right = +5 chips (plus 1 per letter) and solved. Otherwise each wrong letter - and each empty
-// cell - costs 2 chips; right letters still earn 1 each and lock in; wrong letters go back to the tray; the word plays on as normal.
+// Whole words only. A bet word spelled entirely right = +5 chips plus 1 per letter, locked in and solved.
+// Anything less is a loss: no payout at all, each wrong letter or empty cell costs 2 chips, and EVERY letter in
+// that word (right ones too) goes back to the tray; the word then plays on as normal.
 function endBetPhase() {
   if (!game.betPhase) return;
   game.betPhase = false;
@@ -1428,21 +1431,25 @@ function endBetPhase() {
     bx.bet = false;
     let right = 0, wrong = 0;
     bx.cells.forEach((id, i) => {
-      if (id == null) { wrong++; return; }                 // empty cell at the reveal counts as wrong
-      const t = game.tiles[id];
-      if (t.ch === bx.word[i]) { right++; t.glowAt = now; }
-      else { wrong++; bx.cells[i] = null; t.where = { type: 'tray' }; }
+      if (id == null || game.tiles[id].ch !== bx.word[i]) wrong++;   // empty cell counts as wrong
+      else right++;
     });
-    pf.hits += right; pf.misses += wrong;
-    if (wrong) pf.streak = 0; else { pf.streak += right; pf.streakBest = Math.max(pf.streakBest, pf.streak); }
-    gain += right; loss += wrong * WRONG_COST;
-    if (!wrong) { won++; gain += BET_WIN; } else lost++;
-    const r = lay.boxRects[b];                                                    // #Chips: show the win / loss
-    spawnChips('in', right + (wrong ? 0 : BET_WIN), r.x + r.w / 2, r.y + r.h / 2);
-    if (wrong) spawnChips('drop', wrong * WRONG_COST);
-    console.log(`[WordGame] Settle word ${b + 1} "${bx.word}": ${right} right, ${wrong} wrong`);
+    const r = lay.boxRects[b];                                       // #Chips: show the win / loss
+    if (!wrong) {                                                    // whole word right: paid and locked in
+      bx.cells.forEach(id => { game.tiles[id].glowAt = now; });
+      pf.hits += right; pf.streak += right; pf.streakBest = Math.max(pf.streakBest, pf.streak);
+      gain += right + BET_WIN; won++;
+      spawnChips('in', right + BET_WIN, r.x + r.w / 2, r.y + r.h / 2);
+    } else {                                                         // not the whole word: a loss, everything goes back
+      bx.cells.forEach((id, i) => { if (id != null) { game.tiles[id].where = { type: 'tray' }; bx.cells[i] = null; } });
+      bx.firstAt = null;
+      pf.misses += wrong; pf.streak = 0;
+      loss += wrong * WRONG_COST; lost++;
+      spawnChips('drop', wrong * WRONG_COST);
+    }
+    console.log(`[WordGame] Reveal word ${b + 1} "${bx.word}": ${right} right, ${wrong} wrong -> ${wrong ? 'LOST, all letters back to the tray' : 'WON'}`);
   });
-  game.chips += gain - loss;
+  game.chips += gain - loss; saveChips();
   game.betMsg = `Reveal: ${won} won, ${lost} lost  (+${gain} / −${loss} chips)`;
   console.log(`[WordGame] ${game.betMsg}; chips now ${game.chips}`);
   startShow('letter');
@@ -1452,7 +1459,7 @@ function endBetPhase() {
   if (!game.over) layoutPlay();
   markAll();
 }
-// #Bet | uses: game, BUY_COST, openBox, spawnChips, lay.cells, checkBox, layoutPlay, markAll | used by: BUY LETTER button
+// #Bet | uses: game, BUY_COST, saveChips, openBox, spawnChips, lay.cells, checkBox, layoutPlay, markAll | used by: BUY LETTER button
 // Spends 10 chips to place one correct letter (never into a bet word). Can't be bought on credit.
 function buyLetter() {
   if (game.chips < BUY_COST) return;
@@ -1468,7 +1475,7 @@ function buyLetter() {
   if (!spots.length) { game.betMsg = 'No letter to buy right now'; markAll(); return; }
   const { b, i, t } = spots[Math.floor(Math.random() * spots.length)];
   game.boxes[b].cells[i] = t.id; t.where = { type: 'cell', b, i }; t.glowAt = performance.now();
-  game.chips -= BUY_COST;
+  game.chips -= BUY_COST; saveChips();
   { const cc = lay.cells[b][i]; spawnChips('out', BUY_COST, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: pay for it
   game.betMsg = `Bought a letter (−${BUY_COST} chips)`;
   console.log(`[WordGame] Bought "${t.ch}" for word ${b + 1}, cell ${i + 1}; chips now ${game.chips}`);
@@ -1488,7 +1495,7 @@ const RULES = [
     'A wrong letter drops straight back into the tray. That counts as a miss.',
     'Fill every letter of a word to solve it. The word fades away and the lights go wild.',
     'Each solved word gives you a free letter: one right letter is placed for you in another word. If that finishes a word too, you get another one.',
-    'Every right letter you place earns 1 chip. Chips start at 0 each game and carry from board to board.',
+    'Every right letter you place earns 1 chip. Your chips are kept: they carry from board to board and from game to game, and are still there when you come back.',
     'Clear the whole board and a new one is dealt. Your score keeps adding up. Words do not come back until the list has been used up.',
     'Score for each word: its number of letters x 10 x the level (Easy 1, Medium 2, Hard 3).' ] },
   { title: 'PLACING LETTERS', lines: [
@@ -1526,7 +1533,7 @@ const RULES = [
     'Bet on a word by clicking the light to its left. You need at least 1 chip, and the word must have no letters yet. Click again to take the bet off.',
     'In a word you bet on, letters stay wherever you drop them. Nothing locks in and nothing bounces back until the reveal. You can move them around.',
     'Click the BETTING switch to end the phase. That is the reveal: your bets are judged, the lights go away, hints come back, and betting cannot be switched on again this game.',
-    'A word that is all right pays 5 chips, plus 1 chip for each letter, and is solved. Each wrong letter or empty box costs 2 chips. Wrong letters go back to the tray.',
+    'Whole words only. A word spelled entirely right pays 5 chips, plus 1 chip for each letter, and is solved. Anything less is a loss: no payout, each wrong letter or empty box costs 2 chips, and every letter in that word goes back to the tray.',
     'Chips can go below zero. Wrong letters at the reveal count as misses for the Miss limit and Hit rate floor.' ] },
   { title: 'ON THE SCREEN', lines: [
     'Top: your score, the level, the board number and, with the Timer on, the time left.',
@@ -1540,7 +1547,7 @@ const RULES = [
   { title: 'YOUR PROGRESS', lines: [
     'PERF compares this game with your own past games: accuracy, time per word, words per minute, best streak, and words solved faster than before.',
     'Green lines are improvements. Gold "Next goal" lines are things to work on.',
-    'Your progress is kept in this browser on this computer, and is saved when each game ends.',
+    'Your progress is kept in this browser on this computer, and is saved when each game ends. Chips are saved the moment they change.',
     'When a game ends, the panel tells you why: time ran out, out of misses, hit rate too low, word clock ran out, or you ended it.' ] }
 ];
 // #Rules #Draw | uses: font | used by: drawRules
@@ -1577,7 +1584,7 @@ const PERF_KEY = 'wordgame.perf.v1';
 // #Perf | uses: nothing | used by: loadStore
 function blankStore() {
   return { v: 1, hits: 0, misses: 0, games: 0, words: 0, len: {}, wpmBest: 0, wpmSum: 0, wpmGames: 0,
-    best: { easy: 0, medium: 0, hard: 0 }, streakBest: 0 };
+    best: { easy: 0, medium: 0, hard: 0 }, streakBest: 0, chips: 0 };   // chips: the player's bank, kept between games
 }
 let storeOK = true;
 // #Perf | uses: PERF_KEY, blankStore | used by: startup (store)
@@ -1603,6 +1610,13 @@ const store = loadStore();
 function saveStore() {
   try { localStorage.setItem(PERF_KEY, JSON.stringify(store)); storeOK = true; }
   catch (err) { storeOK = false; console.warn('[WordGame] Progress: this browser would not save progress:', err); }
+}
+// #Perf #Bet | uses: store, game.chips, saveStore | used by: onUp, endBetPhase, buyLetter
+// Chips are the player's bank: saved the moment they change, so they carry to the next game and survive a reload.
+function saveChips() {
+  store.chips = game.chips;
+  saveStore();
+  console.log('[WordGame] Chips saved:', game.chips);
 }
 // #Perf | uses: nothing | used by: startGame
 function newPerf() {
