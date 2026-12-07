@@ -42,6 +42,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Rules    the rules readme shown from the setup screen (RULES button)
      #Sound    sound effects made in code (no files); starts on first click
      #Chips    flying 3D poker chips (show only, never changes the count)
+     #Settle   letter drop: falls into the slot, clinks on its corners and settles in 1 s; a wrong letter then flies home
      #Loan     loans: LOAN switch at setup, LOAN button + panel in play, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
      #Show     marquee light show: bulbs + the light they throw (shader uFlash)
@@ -63,6 +64,7 @@ const W = 1920, H = 1080;            // fixed logical size of every offscreen ca
 const LENS_K = 0.2;                  // #Lens constant, shared by lens() and the shader
 const DROP_GLOW_MS = 120;
 const FLARE_STILL_MS = 500, FLARE_GROW_MS = 1500, FLARE_SETTLE_MS = 200;   // lens flare grows when the letter is held still            // drop-target ring fades in this fast once a letter is in position
+const SETTLE_MS = 1000, FALL_MS = 100, BACK_MS = 350;   // #Settle: letter falls in, clinks on its corners, rests by 1 s; a wrong one then flies home
 const FADE_MS = 1500;                // how long a finished box takes to fade away
 const GLOW_MS = 4000;                // a locked-in letter cools from red hot to ivory over this long
 const HINT_LIT_MS = 20000;           // hovered word's hint letter stays fully lit this long
@@ -672,7 +674,7 @@ function drawTile(T, x, y, s, ch, lift, heat, glow) {
   if (ch) textAll(T, ch.toUpperCase(), x + s / 2, y + s / 2 + s * 0.03, font(s * 0.58, true), mixHex(PAL.ink, '#ffe08a', k), top - 0.1);
 }
 // #Game #Draw | uses: GLOW_MS | used by: drawBoxes
-function tileHeat(t, now) { return t.glowAt == null ? 0 : 1 - (now - t.glowAt) / GLOW_MS; }
+function tileHeat(t, now) { return t.glowAt == null || now < t.glowAt ? 0 : 1 - (now - t.glowAt) / GLOW_MS; }   // starts when the letter first hits
 // #Game | uses: settings.orderLock, game.boxes | used by: drawBoxes, onUp, autoPlace
 // Order lock: only the first unfinished word (left to right, top to bottom) is open. -1 = all open.
 function openBox() {
@@ -681,7 +683,7 @@ function openBox() {
 }
 // #Game | uses: settings.fadeTray, game.boardAt, gameNow, FADE_TRAY_MS | used by: drawTray, frame
 function trayBlank() { return settings.fadeTray && !!game.perf && gameNow() - game.boardAt >= FADE_TRAY_MS; }
-// #Draw #Game | uses: game.boxes, game.tiles, lay, bevelRect, brass, PAL, drawTile, tileHeat, openBox, game.betPhase, betLight, gray, mrStyle, rrPath, drag.target, dropGlowLevel | used by: drawScene
+// #Draw #Game | uses: game.boxes, game.tiles, lay, bevelRect, brass, PAL, drawTile, drawPosed, settlePose, tileHeat, openBox, game.betPhase, betLight, gray, mrStyle, rrPath, drag.target, dropGlowLevel | used by: drawScene
 function drawBoxes(T) {
   const now = performance.now(), open = openBox();
   game.boxes.forEach((bx, b) => {
@@ -700,7 +702,9 @@ function drawBoxes(T) {
           x.fillStyle = k === 'col' ? '#ffcf70' : mrStyle(0, 0.25, 0.95); x.fill(); x.globalAlpha = 1;
         }
       }
-      if (id != null) drawTile(T, c.x + 3, c.y + 3, c.s - 6, game.tiles[id].ch, 0, tileHeat(game.tiles[id], now));
+      if (id != null) { const tt = game.tiles[id];
+        if (tt.anim) drawPosed(T, tt, settlePose(tt.anim, now), tileHeat(tt, now));   // #Settle: still clinking into place
+        else drawTile(T, c.x + 3, c.y + 3, c.s - 6, tt.ch, 0, tileHeat(tt, now)); }
     });
     for (const k of ['col', 'hgt', 'mr']) T[k].globalAlpha = 1;
     if (open >= 0 && b !== open && !bx.done) { T.col.fillStyle = 'rgba(0,0,0,0.5)'; T.col.fillRect(r.x, r.y, r.w, r.h); }   // not open yet
@@ -719,7 +723,7 @@ function drawBoxes(T) {
 function drawTray(T) {
   const blank = trayBlank();                 // Fading tray: letters hidden until picked up
   for (const t of game.tiles) {
-    if (t.where.type !== 'tray') continue;
+    if (t.where.type !== 'tray' || t.anim) continue;   // #Settle: a wrong letter still on its way home is drawn by drawSettling
     const s = lay.slots[t.home];
     drawTile(T, s.x, s.y, s.s, blank ? '' : t.ch, 0);
   }
@@ -853,6 +857,7 @@ function drawScene(T) {
   drawRatio(T);
   drawStatus(T);
   if (!game.over && !game.perfOpen) for (const b of ui.buttons) drawButton(T, b);
+  drawSettling(T);
   drawHint(T);
   drawDrag(T);
   drawChips(T);
@@ -1034,6 +1039,7 @@ function hitTile(p) {
   for (const t of game.tiles) {
     const inBet = t.where.type === 'cell' && game.boxes[t.where.b].bet;
     if (t.where.type !== 'tray' && !inBet) continue;
+    if (t.anim) continue;                // #Settle: a letter still moving cannot be picked up
     if (inRect(p, tileRect(t))) return t;
   }
   return null;
@@ -1084,7 +1090,7 @@ function onMove(e) {
   const cv = mode === 'gl' ? stage : flat;
   cv.style.cursor = drag ? 'grabbing' : (p.ok && (hitButton(p) || (game.screen === 'play' && !game.over && hitTile(p)))) ? 'pointer' : 'default';
 }
-// #Input #Game | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, settings.suicide, SUICIDE_COST, saveChips, spawnChips, sfx, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
+// #Input #Game #Settle | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, settings.suicide, SUICIDE_COST, saveChips, spawnChips, sfx, startSettle, FALL_MS, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
 // Drop rules: right letter on an empty cell = locks in for good and glows red hot (glowAt);
 // wrong letter, a filled cell, or anywhere else = straight back to its home spot in the tray.
 // #Bet word: any letter stays where dropped (a filled bet cell sends its old letter back to the tray).
@@ -1106,17 +1112,19 @@ function onUp(e) {
   } else if (c && box.cells[c.i] == null && box.word[c.i] === t.ch) {
     box.cells[c.i] = t.id;
     t.where = { type: 'cell', b: c.b, i: c.i };
-    t.glowAt = performance.now();
-    startShow('letter');
+    startSettle(t, 'lock', c);                         // #Settle: falls in and clinks; glow, light show and ding start on the first hit
+    t.glowAt = performance.now() + FALL_MS;
+    setTimeout(() => startShow('letter'), FALL_MS);
     const pf = game.perf;
     pf.hits++; pf.streak++; pf.streakBest = Math.max(pf.streakBest, pf.streak);
-    sfx('ding', { step: pf.streak - 1 });
+    sfx('ding', { step: pf.streak - 1, delay: FALL_MS / 1000 });
     if (box.firstAt == null) box.firstAt = gameNow();   // a word's time runs from its first locked letter
     game.chips++; saveChips();                          // #Bet: every right letter earns a chip (every game), saved at once
     { const cc = lay.cells[c.b][c.i]; spawnChips('in', 1, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: one flies to CHIPS
   } else {
     if (c && box.cells[c.i] == null) {                // wrong letter on an empty cell = miss
-      game.perf.misses++; game.perf.streak = 0; sfx('thunk');
+      game.perf.misses++; game.perf.streak = 0; sfx('thunk', { delay: FALL_MS / 1000 });
+      startSettle(t, 'reject', c);                    // #Settle: rattles in the slot, then flies back to the tray
       if (settings.suicide) {                         // Suicide restrictor: every miss costs a chip
         game.chips -= SUICIDE_COST; saveChips(); spawnChips('drop', SUICIDE_COST, 0, 0, true);   // frowny chip
         game.betMsg = `Miss: \u2212${SUICIDE_COST} chip (Suicide)`;
@@ -1288,6 +1296,7 @@ function frame() {
     if (showT(now) == null) SHOW.kind = null;
     for (const r of bulbStrips()) markDirty(r);
   }
+  if (game.screen === 'play') stepSettle(now);   // #Settle: letters falling in / rattling / flying home
   if (flyChips.length || performance.now() - chipsFlashAt < CHIP_FLASH_MS + 50) stepChips(now);   // #Chips in flight
   if (drag && drag.target && now - drag.targetAt < DROP_GLOW_MS + 40) markDirty(cellGlowRect(drag.target));   // drop slot fading in
   if (drag) {                            // lens flare: grows after holding still 0.5 s (over 1.5 s), settles in 0.2 s on moving
@@ -1338,7 +1347,7 @@ function noise(t0, dur, gain, ftype, freq, q) {
   src.connect(f); f.connect(g); g.connect(master); src.start(t0); src.stop(t0 + dur + 0.02);
 }
 // #Sound | uses: actx, tone, noise, settings.sound, sfxCount | used by: onClick, onUp, checkBox, endBetPhase, toggleBet, spawnChips, stepChips
-// name: click | start | ding (opt.step = streak) | thunk | place | clack (opt.low, opt.delay) | word | jackpot
+// name: click | start | ding (opt.step = streak) | clink (opt.gain) | thunk | place | clack (opt.low, opt.delay) | word | jackpot
 function sfx(name, opt) {
   sfxCount[name] = (sfxCount[name] || 0) + 1;
   if (!actx || !settings.sound) return;
@@ -1352,6 +1361,11 @@ function sfx(name, opt) {
         const f = 880 * Math.pow(2, Math.min(o.step || 0, 12) / 12);
         for (const [m, g] of [[1, 0.35], [2.76, 0.12], [5.4, 0.05]]) tone('sine', f * m, f * m, t, 0.9 / m + 0.15, g);
         noise(t, 0.25, 0.06, 'highpass', 5000, 0.7); break;
+      }
+      case 'clink': {                // #Settle: one corner hitting the glass; o.gain shrinks with each hit
+        const g = o.gain == null ? 1 : o.gain, p = 0.92 + Math.random() * 0.16;
+        tone('sine', 2650 * p, 2550 * p, t, 0.09, 0.16 * g); tone('sine', 4150 * p, 4050 * p, t, 0.05, 0.07 * g);
+        noise(t, 0.015, 0.22 * g, 'bandpass', 5200 * p, 4); break;
       }
       case 'thunk': tone('sine', 120, 65, t, 0.16, 0.6); noise(t, 0.06, 0.2, 'lowpass', 500, 1); break;
       case 'clack': {
@@ -1445,6 +1459,74 @@ function stepChips(now) {
     c.last = chipRect(st); markDirty(c.last);
   }
   if (now - chipsFlashAt < CHIP_FLASH_MS + 50) markDirty(CHIPS);
+}
+
+// --------------------------------------------------------------- #Settle (letter drop: falls in, clinks on its corners, settles)
+// Hit times after the fall (ms), how high it hops after each hit (x tile size) and how far it tips onto a corner (degrees).
+const SETTLE_HITS = [0, 240, 450, 630, 780], SETTLE_HOP = [0.10, 0.05, 0.025, 0.01], SETTLE_TIP = [7, 4.5, 2.5, 1, 0];
+// #Settle | uses: drag, lay, sfx, SETTLE_HITS, FALL_MS, markDirty | used by: onUp
+// kind 'lock' = right letter (stays), 'reject' = wrong letter (rattles, then flies home).
+function startSettle(t, kind, c) {
+  const cc = lay.cells[c.b][c.i];
+  t.anim = { kind, at: performance.now(), b: c.b, i: c.i, dir: Math.random() < 0.5 ? 1 : -1,
+    from: { x: drag.x, y: drag.y, s: drag.s }, to: { x: cc.x + 3, y: cc.y + 3, s: cc.s - 6 }, last: null };
+  SETTLE_HITS.forEach((h, k) => sfx('clink', { delay: (FALL_MS + h) / 1000, gain: Math.pow(0.6, k) }));
+}
+// #Settle | uses: SETTLE_*, FALL_MS, BACK_MS, lay | used by: drawBoxes, drawSettling, stepSettle
+// Where the tile is right now: position, size, tip (radians) and lift.
+function settlePose(a, now) {
+  const e = now - a.at, to = a.to;
+  if (e < FALL_MS) {                                  // falling into the slot
+    const k = (e / FALL_MS) ** 2, f = a.from;
+    return { x: f.x + (to.x - f.x) * k, y: f.y + (to.y - f.y) * k, s: f.s + (to.s - f.s) * k, rot: 0, lift: 0.15 * (1 - k) };
+  }
+  const u = e - FALL_MS, H = SETTLE_HITS, end = SETTLE_MS - FALL_MS;
+  if (u < end) {                                      // hop between corner hits, tipping from one corner across to the other
+    let k = 0; while (k < H.length - 1 && u >= H[k + 1]) k++;
+    let hop = 0, rot;
+    if (k < H.length - 1) {
+      const p = (u - H[k]) / (H[k + 1] - H[k]), d = a.dir * (k % 2 ? -1 : 1);
+      hop = (SETTLE_HOP[k] || 0) * 4 * p * (1 - p);
+      rot = d * (SETTLE_TIP[k] * (1 - p) - SETTLE_TIP[k + 1] * p);
+    } else rot = 0;                                   // after the last hit: lies flat
+    return { x: to.x, y: to.y - hop * to.s, s: to.s, rot: rot * Math.PI / 180, lift: hop * 1.5 };
+  }
+  if (a.kind === 'reject') {                          // flying back to its home spot in the tray
+    const p = Math.min(1, (u - end) / BACK_MS), k = p * p * (3 - 2 * p), h = a.home;
+    return { x: to.x + (h.x - to.x) * k, y: to.y + (h.y - to.y) * k - Math.sin(Math.PI * p) * to.s * 0.6,
+      s: to.s + (h.s - to.s) * k, rot: 0, lift: 0.15 * Math.sin(Math.PI * p) };
+  }
+  return { x: to.x, y: to.y, s: to.s, rot: 0, lift: 0 };
+}
+// #Settle #Draw | uses: drawTile | used by: drawBoxes, drawSettling
+// Draws a tile turned onto a corner: the same turn on colour, height and metal maps so the 3D light follows it.
+function drawPosed(T, t, q, heat) {
+  const cx = q.x + q.s / 2, cy = q.y + q.s / 2, sx = 1 - Math.abs(q.rot) * 0.5;   // narrower as it tips: reads as tilted
+  for (const k of ['col', 'hgt', 'mr']) { const x = T[k]; x.save(); x.translate(cx, cy); x.rotate(q.rot); x.scale(sx, 1); x.translate(-cx, -cy); }
+  drawTile(T, q.x, q.y, q.s, t.ch, q.lift, heat);
+  for (const k of ['col', 'hgt', 'mr']) T[k].restore();
+}
+// #Settle #Draw | uses: game.tiles, settlePose, drawPosed | used by: drawScene
+// Wrong letters still rattling or on their way home (drawn above the tray).
+function drawSettling(T) {
+  const now = performance.now();
+  for (const t of game.tiles) if (t.anim && t.anim.kind === 'reject') drawPosed(T, t, settlePose(t.anim, now), 0);
+}
+// #Settle #Core | uses: game.tiles, game.boxes, lay, settlePose, markDirty, SETTLE_MS, FALL_MS, BACK_MS | used by: frame
+// Redraws only where moving letters were and are; ends each animation when it is done.
+function stepSettle(now) {
+  for (const t of game.tiles) {
+    const a = t.anim; if (!a) continue;
+    if (a.kind === 'reject') {
+      if (!a.home) { const h = lay.slots[t.home]; a.home = { x: h.x, y: h.y, s: h.s }; }
+      const u = now - a.at - SETTLE_MS;
+      if (u < 0 && game.boxes[a.b] && game.boxes[a.b].cells[a.i] != null) a.at = now - SETTLE_MS;   // slot taken: leave now
+    }
+    const q = settlePose(a, now), pad = q.s * 0.3, r = { x: q.x - pad, y: q.y - pad, w: q.s + 2 * pad, h: q.s + 2 * pad };
+    if (a.last) markDirty(a.last);
+    markDirty(r); a.last = r;
+    if (now - a.at >= SETTLE_MS + (a.kind === 'reject' ? BACK_MS : 0)) { t.anim = null; markDirty(r); }
+  }
 }
 
 // --------------------------------------------------------------- #Loan (switched on at setup; LOAN button during play)
@@ -1658,6 +1740,7 @@ const RULES = [
     'Hold the letter still over a lit box and the light flares, showing the dust on the lens.',
     'The letter you are holding glows and lights up the machine around it.',
     'Dropping a letter on a box that is already filled, or anywhere away from the boxes, just sends it back to the tray. That is not a miss.',
+    'A dropped letter falls into its box and clinks on its corners before it settles. A wrong one rattles, then flies back to the tray. A letter cannot be picked up while it is moving.',
     'Locked letters cannot be moved.' ] },
   { title: 'GAME OPTIONS', lines: [
     'Difficulty: Easy has short common words. Medium and Hard have longer words.',
