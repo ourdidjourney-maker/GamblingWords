@@ -35,7 +35,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Layout   where boxes, cells, tray slots and buttons sit
      #Input    pointer: drag, drop (right letter locks, wrong letter goes back), button clicks
      #Game     boards, scoring, timer, fade, game over
-     #Setup    setup screen controls
+     #Setup    setup screen controls (restrictors incl. SUICIDE: every miss costs a chip)
      #Import   word-list loading and its on-screen / console report
      #Words    the built-in test list
      #Rules    the rules readme shown from the setup screen (RULES button)
@@ -81,7 +81,8 @@ const notice = document.getElementById('notice');
 const picker = document.getElementById('picker');
 
 const settings = { level: 'easy', boxes: 8, timed: false, time: 120, hints: true, freeLetter: true, betting: false, sound: true, volume: 3,
-  missLimit: 0, rateFloor: 0, wordClock: 0, fadeTray: false, orderLock: false };   // restrictors: 0 / false = Off
+  missLimit: 0, rateFloor: 0, wordClock: 0, fadeTray: false, orderLock: false, suicide: false };   // restrictors: 0 / false = Off
+const SUICIDE_COST = 1;               // Suicide restrictor: chips taken for every miss
 const FADE_TRAY_MS = 10000;          // Fading tray: letters go blank this long after a board is dealt
 const STATUS = { x: 730, y: 978, w: 580, h: 58 };   // restrictor status window during play (layoutPlay narrows it in Betting mode)
 const RATIO = { x: 80, y: 978, w: 620, h: 58 };     // hits/misses window during play (layoutPlay narrows it in Betting mode)
@@ -637,7 +638,7 @@ function drawSetup(T) {
   drawPanel(T, 110, 150, 1100, 495, 'GAME');
   drawPanel(T, 1230, 150, 620, 495, 'RESTRICTORS');
   const f = font(28, true), f2 = font(26, true), c = PAL.brassText, ry = k => 166 + 70 * k + 29;   // rows 70 apart
-  ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK'].forEach((t, k) => textAll(T, t, 1255, ry(k), f2, c, null, 'left', 2));
+  ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK', 'SUICIDE'].forEach((t, k) => textAll(T, t, 1255, ry(k), f2, c, null, 'left', 2));
   ['DIFFICULTY', 'WORD BOXES', 'TIMER', 'TIME LIMIT', 'HINTS', 'FREE LETTER', 'BETTING'].forEach((t, k) => textAll(T, t, 150, ry(k), f, c, null, 'left', 3));
   if (rulesPage < 0) for (const b of ui.buttons) drawButton(T, b);
   drawReport(T);
@@ -792,7 +793,7 @@ function wordClockLeft() {
   }
   return min;
 }
-// #Draw #Game | uses: settings, game.perf, game.betMsg, wordClockLeft | used by: drawStatus
+// #Draw #Game | uses: settings (incl. suicide), game.perf, game.betMsg, wordClockLeft | used by: drawStatus
 function statusText() {
   const p = game.perf, parts = [];
   if (settings.missLimit) parts.push(`Misses left ${Math.max(0, settings.missLimit - p.misses)}`);
@@ -801,6 +802,7 @@ function statusText() {
     parts.push(n ? `Hit rate ${Math.round(p.hits / n * 100)}% (floor ${settings.rateFloor}%)` : `Floor ${settings.rateFloor}%`);
   }
   if (settings.wordClock) { const l = wordClockLeft(); parts.push(l == null ? `Word clock ${settings.wordClock} s` : `Word clock ${Math.max(0, Math.ceil(l / 1000))} s`); }
+  if (settings.suicide) parts.unshift('SUICIDE');   // always shown while on
   if (game.betMsg) parts.unshift(game.betMsg);   // #Bet: last settle / buy / bet message
   return parts.join('   \u00b7   ');
 }
@@ -853,7 +855,7 @@ function drawScene(T) {
 }
 
 // --------------------------------------------------------------- #Layout
-// #Layout #Setup | uses: settings (level, boxes, timed, time, hints, freeLetter, betting, sound, volume, missLimit, rateFloor, wordClock, fadeTray, orderLock), rulesPage, RULES, words, ui, startGame, picker | used by: startup, setup actions, toMenu, importText
+// #Layout #Setup | uses: settings (level, boxes, timed, time, hints, freeLetter, betting, sound, volume, missLimit, rateFloor, wordClock, fadeTray, orderLock, suicide), rulesPage, RULES, words, ui, startGame, picker | used by: startup, setup actions, toMenu, importText
 function layoutSetup() {
   const B = [];
   if (rulesPage >= 0) {                  // #Rules panel open: only its own buttons
@@ -890,6 +892,7 @@ function layoutSetup() {
   step('wordClock', 10, 60, 5, Y(2), v => v + ' s');
   onOff('fadeTray', Y(3), 1545, 135);
   onOff('orderLock', Y(4), 1545, 135);
+  onOff('suicide', Y(5), 1545, 135);      // RESTRICTORS panel only
   B.push({ x: 1255, y: Y(6), w: 300, h: H, label: 'Load word list', act: () => { picker.value = ''; picker.click(); } });
   B.push({ x: 1570, y: Y(6), w: 260, h: H, label: 'Start', sel: true, dis: words[settings.level].length === 0, act: startGame });
   const sy = TRAY.y + TRAY.h - 76;          // #Sound controls, next to RULES in the bottom window
@@ -1060,7 +1063,7 @@ function onMove(e) {
   const cv = mode === 'gl' ? stage : flat;
   cv.style.cursor = drag ? 'grabbing' : (p.ok && (hitButton(p) || (game.screen === 'play' && !game.over && hitTile(p)))) ? 'pointer' : 'default';
 }
-// #Input #Game | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, saveChips, spawnChips, sfx, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
+// #Input #Game | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, settings.suicide, SUICIDE_COST, saveChips, spawnChips, sfx, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
 // Drop rules: right letter on an empty cell = locks in for good and glows red hot (glowAt);
 // wrong letter, a filled cell, or anywhere else = straight back to its home spot in the tray.
 // #Bet word: any letter stays where dropped (a filled bet cell sends its old letter back to the tray).
@@ -1091,7 +1094,13 @@ function onUp(e) {
     game.chips++; saveChips();                          // #Bet: every right letter earns a chip (every game), saved at once
     { const cc = lay.cells[c.b][c.i]; spawnChips('in', 1, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: one flies to CHIPS
   } else {
-    if (c && box.cells[c.i] == null) { game.perf.misses++; game.perf.streak = 0; sfx('thunk'); }   // wrong letter on an empty cell = miss
+    if (c && box.cells[c.i] == null) {                // wrong letter on an empty cell = miss
+      game.perf.misses++; game.perf.streak = 0; sfx('thunk');
+      if (settings.suicide) {                         // Suicide restrictor: every miss costs a chip
+        game.chips -= SUICIDE_COST; saveChips(); spawnChips('drop', SUICIDE_COST, 0, 0, true);   // frowny chip
+        game.betMsg = `Miss: \u2212${SUICIDE_COST} chip (Suicide)`;
+      }
+    }
     t.where = { type: 'tray' };
   }
   drag = null;
@@ -1328,15 +1337,17 @@ function sfx(name, opt) {
 }
 
 // --------------------------------------------------------------- #Chips (flying 3D poker chips, for show only)
-const CHIP_R = 24, CHIP_MS = { in: 750, out: 650, drop: 900 }, CHIP_CAP = 12, CHIP_FLASH_MS = 320;
+const CHIP_R = 30, FROWN_MS = 1500, CHIP_MS = { in: 750, out: 650, drop: 1100 }, CHIP_CAP = 12, CHIP_FLASH_MS = 320;
 const flyChips = [];                  // { kind: 'in' | 'out' | 'drop', x0, y0, x1, y1, start, drift }
 let chipsFlashAt = -1e9;
 // #Chips | uses: flyChips, CHIPS, CHIP_CAP, sfx | used by: onUp, endBetPhase, buyLetter
-// kind 'in' = from (x, y) into the CHIPS window; 'out' = from CHIPS to (x, y); 'drop' = out of CHIPS and off the bottom.
-function spawnChips(kind, n, x, y) {
+// kind 'in' = from (x, y) into the CHIPS window; 'out' = from CHIPS to (x, y); 'drop' = pops up out of CHIPS, then falls
+// back down past it and off the bottom. frown = print a frowny face on the chip (Suicide misses).
+function spawnChips(kind, n, x, y, frown) {
   const now = performance.now(), cx = CHIPS.x + CHIPS.w / 2, cy = CHIPS.y + CHIPS.h / 2;
   for (let k = 0; k < Math.min(n, CHIP_CAP); k++) {
-    const c = { kind, start: now + k * 70, drift: (Math.random() - 0.5) * 260 };
+    const c = { kind, start: now + k * 70, drift: (Math.random() - 0.5) * (frown ? 120 : 260), frown: !!frown,
+      ms: frown ? FROWN_MS : CHIP_MS[kind] };   // frowny chips stay up longer
     if (kind === 'in') Object.assign(c, { x0: x, y0: y, x1: cx, y1: cy });
     else if (kind === 'out') Object.assign(c, { x0: cx, y0: cy, x1: x, y1: y });
     else Object.assign(c, { x0: cx, y0: cy, x1: cx, y1: cy });
@@ -1344,20 +1355,24 @@ function spawnChips(kind, n, x, y) {
     if (kind !== 'in') sfx('clack', { low: kind === 'drop', delay: k * 0.07 });   // paying / losing: clack as each leaves
   }
 }
-// #Chips | uses: CHIP_MS | used by: chipRect, drawChips, frame
+// #Chips | uses: c.ms (CHIP_MS / FROWN_MS) | used by: chipRect, drawChips, stepChips
 // Where a chip is now: position, spin angle, size and fade. t < 0 = not started, t >= 1 = finished.
 function chipState(c, now) {
-  const t = (now - c.start) / CHIP_MS[c.kind];
-  if (c.kind === 'drop') return { t, x: c.x0 + c.drift * t, y: c.y0 - 300 * t + 760 * t * t, ang: t * 6 * Math.PI, s: 1, a: Math.max(0, 1 - t) };
+  const t = (now - c.start) / c.ms;
+  if (c.kind === 'drop' && c.frown)                               // Suicide: up ~180 px, one slow turn, face-on at the top
+    return { t, x: c.x0 + c.drift * t, y: c.y0 - 1100 * t + 1700 * t * t, ang: (t - 0.3235) * 2 * Math.PI,
+      s: 1 + 0.3 * Math.sin(Math.PI * Math.min(1, t * 1.6)), a: t < 0.55 ? 1 : Math.max(0, 1 - (t - 0.55) / 0.45) };
+  if (c.kind === 'drop') return { t, x: c.x0 + c.drift * t, y: c.y0 - 800 * t + 1400 * t * t,   // up ~115 px, then down and away
+    ang: t * 6 * Math.PI, s: 1 + 0.25 * Math.sin(Math.PI * Math.min(1, t * 1.8)), a: t < 0.5 ? 1 : Math.max(0, 1 - (t - 0.5) * 2) };
   const e = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
   return { t, x: c.x0 + (c.x1 - c.x0) * e, y: c.y0 + (c.y1 - c.y0) * e - 190 * Math.sin(Math.PI * e), ang: e * 4 * Math.PI,
     s: 1 + 0.35 * Math.sin(Math.PI * e), a: 1 };
 }
 // #Chips | uses: chipState, CHIP_R | used by: frame
 function chipRect(st) { const r = CHIP_R * st.s * 1.35 + 4; return { x: st.x - r, y: st.y - r, w: 2 * r, h: 2 * r }; }
-// #Chips #Draw | uses: gray, mrStyle | used by: drawChips
+// #Chips #Draw | uses: gray, mrStyle | used by: drawChips (frown = printed frowny face)
 // One poker chip spinning about its upright axis: red face, cream edge spots, brass centre, a visible edge when turned.
-function drawChip(T, x, y, R, ang, alpha) {
+function drawChip(T, x, y, R, ang, alpha, frown) {
   const sx = Math.cos(ang), a = Math.max(0.06, Math.abs(sx)), th = R * 0.28 * Math.sin(ang);
   const paint = (k, col, h, m, r, path) => { const c = T[k]; c.beginPath(); path(c); c.fillStyle = k === 'col' ? col : k === 'hgt' ? gray(h) : mrStyle(m, r); c.fill(); };
   for (const k of ['col', 'hgt', 'mr']) {
@@ -1370,6 +1385,12 @@ function drawChip(T, x, y, R, ang, alpha) {
       paint(k, '#efe6d2', 0.88, 0, 0.4, c => c.ellipse(x + Math.cos(f) * R * 0.8 * a, y + Math.sin(f) * R * 0.8, R * 0.13 * a, R * 0.13, 0, 0, Math.PI * 2));
     }
     paint(k, '#d8b25a', 0.84, 1, 0.3, c => c.ellipse(x, y, R * 0.5 * a, R * 0.5, 0, 0, Math.PI * 2));  // brass centre (slightly inset)
+    if (frown && a > 0.3 && k !== 'mr') {                                                         // printed frowny face (Suicide)
+      const c = T[k], ink = k === 'col' ? '#2a1608' : gray(0.8);
+      for (const sgn of [-1, 1]) { c.beginPath(); c.ellipse(x + sgn * R * 0.17 * a, y - R * 0.12, R * 0.065 * a, R * 0.065, 0, 0, Math.PI * 2); c.fillStyle = ink; c.fill(); }
+      c.beginPath(); c.ellipse(x, y + R * 0.27, R * 0.18 * a, R * 0.13, 0, Math.PI + 0.35, 2 * Math.PI - 0.35);
+      c.lineWidth = Math.max(1.5, R * 0.07); c.lineCap = 'round'; c.strokeStyle = ink; c.stroke();
+    }
     T[k].globalAlpha = 1;
   }
 }
@@ -1379,7 +1400,7 @@ function drawChips(T) {
   for (const c of flyChips) {
     const st = chipState(c, now);
     if (st.t < 0 || st.t >= 1) continue;
-    drawChip(T, st.x, st.y, CHIP_R * st.s, st.ang, st.a);
+    drawChip(T, st.x, st.y, CHIP_R * st.s, st.ang, st.a, c.frown);
   }
 }
 // #Chips | uses: flyChips, chipState, chipRect, markDirty, chipsFlashAt, CHIPS, CHIP_FLASH_MS, sfx | used by: frame
@@ -1411,7 +1432,7 @@ function toggleBet(b) {
   console.log(`[WordGame] ${game.betMsg} (chips ${game.chips})`);
   layoutPlay(); markAll();
 }
-// #Bet | uses: game, settings, BET_WIN, WRONG_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
+// #Bet | uses: game, settings (suicide), BET_WIN, WRONG_COST, SUICIDE_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
 // The reveal: ends the one-time betting phase for this game (lights gone, hints back, can't be switched on again).
 // Whole words only. A bet word spelled entirely right = +5 chips plus 1 per letter, locked in and solved.
 // Anything less is a loss: no payout at all, each wrong letter or empty cell costs 2 chips, and EVERY letter in
@@ -1444,8 +1465,9 @@ function endBetPhase() {
       bx.cells.forEach((id, i) => { if (id != null) { game.tiles[id].where = { type: 'tray' }; bx.cells[i] = null; } });
       bx.firstAt = null;
       pf.misses += wrong; pf.streak = 0;
-      loss += wrong * WRONG_COST; lost++;
-      spawnChips('drop', wrong * WRONG_COST);
+      const cost = wrong * (WRONG_COST + (settings.suicide ? SUICIDE_COST : 0));   // Suicide: each of these misses costs a chip too
+      loss += cost; lost++;
+      spawnChips('drop', cost);
     }
     console.log(`[WordGame] Reveal word ${b + 1} "${bx.word}": ${right} right, ${wrong} wrong -> ${wrong ? 'LOST, all letters back to the tray' : 'WON'}`);
   });
@@ -1526,6 +1548,7 @@ const RULES = [
     'Word clock: once a word has its first letter, you have this many seconds to finish it, or the game is over.',
     'Fading tray: 10 seconds after each board is dealt, the letters in the tray go blank. Remember where they are. Picking one up shows it.',
     'Order lock: words must be solved in order, left to right, top to bottom. Words that are not open yet are dimmed and take no letters. Free and bought letters go into the open word.',
+    'Suicide: every miss costs 1 chip, on top of anything else. At the betting reveal, each wrong letter or empty box is a miss too. Chips can go below zero.',
     'Pausing with PERF also pauses the word clock and the fading tray.' ] },
   { title: 'BETTING', lines: [
     'Turn Betting on at the setup screen. Each game then opens with a one-time betting phase: the BETTING switch on the bottom row is lit. No chips, or no bets? Just click it and play on.',
