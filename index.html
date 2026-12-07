@@ -1,0 +1,1887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Word Game</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
+#flat{display:none}
+#notice{position:absolute;left:0;right:0;top:0;z-index:2;display:none;padding:8px 14px;
+  background:#3a2a00;color:#ffe9a8;font:16px/1.4 Arial,sans-serif;text-align:center}
+#picker{display:none}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<canvas id="flat"></canvas>
+<div id="notice"></div>
+<input id="picker" type="file" accept=".json,application/json,text/plain">
+<script>
+/* =====================================================================
+   TAG BOARD  (read before any edit)
+   #Working:
+     (empty: build not yet tested by Mike)
+   #NotWorking:
+     (empty)
+   ---------------------------------------------------------------------
+   Tags used in this file:
+     #Core     constants, shared state, main loop
+     #Lens     the bodycam bow: one function shared by mouse + shader
+     #Render   offscreen canvases, dirty flag, WebGL shader, uploads
+     #Fallback flat 2D view when WebGL is not available
+     #Draw     everything painted onto the offscreen canvases
+     #Layout   where boxes, cells, tray slots and buttons sit
+     #Input    pointer: drag, drop (right letter locks, wrong letter goes back), button clicks
+     #Game     boards, scoring, timer, fade, game over
+     #Setup    setup screen controls
+     #Import   word-list loading and its on-screen / console report
+     #Words    the built-in test list
+     #Rules    the rules readme shown from the setup screen (RULES button)
+     #Sound    sound effects made in code (no files); starts on first click
+     #Chips    flying 3D poker chips (show only, never changes the count)
+     #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
+     #Show     marquee light show: bulbs + the light they throw (shader uFlash)
+     #Perf     personal progress: saved in this browser, PERF panel, encouraging lines
+   ---------------------------------------------------------------------
+   PLACEHOLDER RULES (Mike: "we'll worry about game rules later"):
+     - Score per word = word length x 10 x level multiplier (Easy 1, Medium 2, Hard 3).
+     - Clearing the whole board deals a new board; score keeps adding up.
+     - Untimed games end with the End Game button.
+     - Timed games end when the clock hits zero.
+     - Game-over panel has Play Again and Menu.
+   ---------------------------------------------------------------------
+   Debug handle: window.WG (read-only look at game state, used by tests).
+   ===================================================================== */
+'use strict';
+
+// ---------------------------------------------------------------- #Core
+const W = 1920, H = 1080;            // fixed logical size of every offscreen canvas
+const LENS_K = 0.2;                  // #Lens constant, shared by lens() and the shader
+const DROP_GLOW_MS = 120;
+const FLARE_STILL_MS = 500, FLARE_GROW_MS = 1500, FLARE_SETTLE_MS = 200;   // lens flare grows when the letter is held still            // drop-target ring fades in this fast once a letter is in position
+const FADE_MS = 1500;                // how long a finished box takes to fade away
+const GLOW_MS = 4000;                // a locked-in letter cools from red hot to ivory over this long
+const HINT_LIT_MS = 20000;           // hovered word's hint letter stays fully lit this long
+const HINT_FADE_MS = 10000;          // then fades out over this long (30 s total)
+const LEVELS = ['easy', 'medium', 'hard'];
+const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+const MULT = { easy: 1, medium: 2, hard: 3 };
+const BOX_AREA = { x: 80, y: 150, w: 1760, h: 490 };
+const TRAY = { x: 80, y: 680, w: 1760, h: 290 };
+const MARQUEE = { x: 260, y: 40, w: 1400, h: 80 };   // corners either side hold the deco fans
+
+// #Words: replaced at build time with the test list; Load word list replaces it at runtime.
+const BUILTIN_LIST = /*WORDLIST_START*/{"name":"Common English words","version":1,"words":{"easy":["the","and","for","that","you","with","this","was","are","have","not","but","from","your","all","his","they","one","can","will","just","like","out","what","has","when","more","were","who","had","her","time","get","been","she","new","how","some","also","them","now","its","our","than","good","only","him","into","know","see","two","make","over","any","then","back","want","well","said","way","most","much","very","even","may","here","need","did","work","year","day","too","off","why","made","take","got","many","life","say","down","last","best","such","love","man","home","long","look","use","same","used","both","come","part","find","help","high","old","does","own","game","give","next","each","end","must","show","big","feel","sure","team","ever","keep","put","free","away","left","city","days","lot","name","play","few","let","real","set","done","god","top","care","week","case","full","live","read","told","yet","bad","four","hard","mean","once","tell","seen","stop","call","head","men","took","came","far","job","side","try","went","yes","less","line","run","says","open","area","law","war","car","face","five","kind","per","hope","news","able","book","post","ago","talk","fact","guys","half","hand","mind","body","food","guy","pay","true","lost","room","win","else","girl","air","bit","hit","nice","idea","past","due","move","wait","ask","data","late","saw","low","stay","age","buy","deal","red","soon","turn","form","act","fire","fun","art","easy","near","non","plan","six","west","kids","list","son","meet","type","baby","song","word","gave","gets","self","cost","cut","held","main","road","town","fine","hear","rest","term","wife","date","goes","land","miss","sex","shot","site","eyes","club","died","film","knew","lead","won","dead","hold","star","test","view","hour","wish","boy","gold","gone","king","bank","east","hot","park","role","sent","bill","cool","rate","save","tax","blue","eat","fall","fast","felt","size","step","hey","key","mom","page","paid","upon","cup","hate","led","send","vote","dog","hell","lord","oil","add","born","damn","kill","met","poor","code","door","hair","lose","pick","race","seem","sign","walk","bed","die","loss","ones","safe","army","goal","huge","okay","sea","sir","ways","base","deep","mark","pass","risk","ten","ball","box","card","dark","mine","note","wall","boys","fans","pain","rock","cold","eye","via","beat","gas","text","ass","ice","join","kept","sort","drop","fair","feet","kid","link","sale","tour","jobs","sell","sold","sun","gun","wide","wow","dad","fear","fit","lady","plus","unit","bar","hurt","pro","rule","none","ship","band","cash","fan","lack","wear","luck","rich","skin","thus","fish","gay","glad","grow","sit","trip","cars","laws","male","spot","holy","lots","shop","sick","uses","cell","drug","foot","hall","mass","nine","pop","ran","heat","fat","fell","ride","slow","tree","whom","lie","runs","sad","wind","bus","cent","lake","arms","fund","hill","jack","pull","push","rose","seat","draw","dude","gain","ring","rise","soul","mike","wild","bag","bet","camp","cast","firm","till","cat","gift","nor","shut","van","wood","copy","dear","dogs","host","onto","rare","boss","map","net","wake","aid","busy","ends","farm","file","fix","fly","roll","dry","edge","evil","iron","mad","web","wine","arm","bay","blog","core","lee","lies","port","tea","flat","fuel","ill","kick","mail","pair","sky","zone","bear","boat","duty","mix","path","rain","vice","warm","arts","beer","crew","moon","suit","wins","debt","grew","jump","ray","sets","user","flow","hero","joke","loan","soft","era","feed","legs","pool","fox","guns","hole","leg","milk","pack","snow","sub","weak","cook","cute","fake","hits","task","acts","fill","lay","pure","sat","bird","bob","bowl","meat","mode","neck","zero","jail","tiny","wave","fail","seek","solo","wing","bomb","don","hang","info","row","salt","bell","blow","bond","cry","mile","nick","sees","wars","flag","kiss","load","plot","rent","tips","chat","diet","item","lane","mess","navy","tank","tend","yard","golf","laid","tool","ban","joy","mate","rice","roof","tip","calm","dumb","hide","quit","sing","wet","ages","bike","burn","cake","fees","hat","loud","peak","puts","raw","grab","pink","tall","aim","cap","fed","fee","lets","lock","nose","tie","wise","aged","eggs","ford","gang","lift","rid","sons","bush","coal","hunt","inch","jury","tone","vast","auto","earn","meal","rape","rush","bone","gap","gate","harm","thin","tied","cats","drew","egg","gear","hip","tons","wash","acid","bars","duke","fort","gray","math","pet","asks","bath","mood","rank","sand","tag","tape","wage","bags","desk","ear","gym","rear","wire","belt","cops","cuts","kit","lab","maps","odd","sexy","soil","suck","ugly","deck","dies","dust","mum","rail","root","ups","bid","crap","dean","gods","hire","hop","pot","pray","sake","bye","keys","pan","adds","jay","mill","pace","pen","pope","spin","cop","hook","log","seed","sin","ward","coat","ears","fate","gene","tube","cant","epic","exit","lips","poll","rob","tear","ties","wolf","ate","bull","deny","ease","fame","sum","tail","twin","boom","knee","teen","trap","ads","bang","cure","eve","bite","chip","dare","jazz","mask","ruin","bat","bow","cape","edit","nuts","seal","stem","toy","beef","clay","drag","fool","jet","loop","mall","rely","sole","tale","ton","wore","bass","butt","con","dual","gulf","logo","odds","pin","pump","slip","tap","dawn","fits","huh","mars","pit","tune","weed","bold","clip","exam","menu","oral","pays","rip","worn","aids","lion","pipe","poem","rude","toys","vary","dirt","lazy","mama","pat","shoe","spy","chef","cock","palm","pole","pub","shed","bin","dig","folk","leaf","sue","ugh","woke","aims","arc","dish","duck","hood","hung","ken","lied","nail","owns","poet","sink","skip","snap","swim","beta","bug","cave","dose","flip","punk","wrap","yoga","boot","bulk","coin","corn","lit","mar","pie","raid","ram","taxi","bare","bias","bits","clue","earl","grid","lap","oak","sits","soap","beds","dam","jam","lens","rat","ash","aunt","flew","icon","ours","shy","thou","tier","caps","crop","ion","par","soup","beam","cow","horn","lean","peer","pig","pile","plug","rod","zoo","bend","cage","disc","keen","lip","mere","mud","owe","ski","visa","blew","deer","dive","ham","heal","rap","rev","ace","babe","cups","drum","grip","mild","noon","rage","silk","thy","urge","ally","cam","fig","lung","ore","pine","pose","pour","sang","bee","cult","hug","jets","leak","mice","riot","slot","wont","bud","coke","dump","duo","fold","hub","myth","pale","pets","toll","torn","hint","ink","inn","nest","reed","scan","span","toe","tops","doll","hull","rope","beg","bout","buzz","dip","dot","fled","foul","hack","lamp","oven","rats","slim","tent","tide","bolt","bugs","bust","cope","echo","hart","nut","sins","soda","thee","fork","fur","junk","mob","pill","pork","rays","tin","arch","axis","ego","goat","gut","lamb","liar","slam","tire","warn","bail","buck","den","disk","hats","pad","sail","tan","void","whip","wipe","chin","coup","dash","jerk","nude","tits"],"medium":["about","their","there","which","would","people","other","after","first","think","could","these","where","should","really","right","years","being","going","before","still","never","those","world","great","while","every","state","three","around","always","better","little","since","things","under","during","thing","house","place","school","again","found","family","might","please","money","second","number","night","until","doing","called","having","group","public","women","start","system","times","person","today","change","enough","making","point","music","power","states","water","based","small","white","though","later","order","party","season","thank","trying","united","using","black","makes","whole","maybe","story","course","games","health","least","means","within","early","local","thanks","video","young","others","social","court","given","level","often","single","become","coming","death","hours","office","south","almost","known","large","taking","wrong","along","anyone","matter","pretty","friend","needs","saying","class","close","comes","looks","wanted","cause","happy","human","months","series","woman","leave","north","watch","either","future","light","police","short","taken","rather","reason","report","third","among","check","heart","myself","asked","child","living","major","media","phone","behind","gonna","market","quite","works","final","former","front","ready","street","bring","heard","chance","father","march","study","across","action","clear","month","words","board","field","moment","mother","seems","wants","energy","fight","force","issue","played","points","price","shows","space","summer","killed","strong","period","record","total","above","common","likely","share","center","county","couple","happen","inside","issues","player","return","rights","sense","weeks","break","event","higher","member","middle","needed","result","sorry","takes","answer","design","girls","guess","learn","policy","added","alone","church","hands","longer","movie","press","tried","worked","worth","areas","became","books","giving","ground","sound","source","value","follow","lives","round","stand","stuff","amount","drive","green","league","match","model","trust","groups","range","review","trade","cannot","chief","looked","lower","style","august","blood","china","itself","stage","terms","title","attack","enjoy","entire","french","turned","choice","cover","events","legal","seven","simple","simply","staff","super","union","began","built","career","crazy","daily","figure","knows","modern","paper","parts","voice","whose","earth","forget","listen","rules","access","below","offer","sleep","table","truth","build","cases","piece","recent","seeing","visit","wanna","wrote","gives","growth","places","river","shall","speak","write","album","charge","create","effect","eight","except","funny","moving","peace","sales","spent","store","track","weight","ahead","allow","brown","double","expect","island","moved","normal","plans","radio","credit","cross","female","focus","loved","miles","nearly","region","speed","travel","beyond","extra","forces","minute","nature","quick","unless","agree","clean","income","levels","photo","posted","safety","scene","sounds","spend","teams","asking","coach","costs","heavy","search","train","author","claim","global","goals","hotel","judge","leader","letter","lines","named","nobody","sister","annual","battle","brain","degree","floor","image","meant","reach","sports","stupid","active","cancer","civil","dance","master","stock","trump","wonder","worst","beach","effort","ended","impact","latest","older","passed","secret","senior","spring","anyway","bought","calls","choose","color","direct","dream","easily","finish","grand","names","sweet","touch","caught","closed","damage","doctor","doubt","drink","feels","notice","shown","basic","carry","crime","fully","highly","plant","smith","winter","worse","advice","award","block","broken","caused","helped","lived","nation","peter","prices","rates","theory","agency","avoid","camera","catch","coast","status","trial","truly","claims","coffee","flight","murder","queen","showed","stars","accept","actual","appear","broke","eating","glass","losing","mobile","opened","placed","prior","royal","screen","serve","signed","speech","types","agreed","begin","bottom","cities","demand","engine","famous","ideas","notes","plays","raised","songs","square","twice","worry","brand","count","forced","fourth","fresh","mental","missed","mostly","mouth","owner","photos","remain","scale","score","smart","starts","throw","views","acting","budget","click","estate","failed","faith","larger","metal","seemed","sexual","target","agent","animal","apply","basis","enter","memory","prime","served","silver","spread","supply","waste","weird","adult","artist","grade","method","option","prison","senate","stone","users","window","winner","handle","indeed","leaves","movies","spirit","videos","apart","aware","decide","dinner","fifth","items","proud","tells","thinks","birth","bridge","drugs","garden","labor","length","lucky","prove","skills","tough","units","alive","apple","bitch","cards","dress","easier","fellow","horse","liked","magic","owned","stick","turns","volume","beauty","buying","cells","corner","driver","frank","guide","images","paying","raise","treat","unique","yours","youth","bigger","funds","helps","injury","lovely","martin","models","offers","sites","stated","closer","exist","forms","guard","honest","issued","joined","likes","orders","reduce","shoot","sides","solid","sport","steps","stress","taste","facts","harry","hello","houses","links","picked","pieces","plane","plenty","prince","proper","shape","toward","upper","useful","valley","awards","cheap","flying","joint","museum","plants","remove","signs","steel","tired","afraid","border","crowd","dating","enemy","ensure","filled","fixed","forest","limit","ocean","powers","profit","proof","banks","bodies","chair","homes","honor","launch","listed","native","noted","survey","trees","update","writer","yellow","email","ending","formed","planet","shared","stuck","sugar","taught","adding","allows","appeal","device","drama","entry","factor","golden","grant","grown","heads","hoping","keeps","lawyer","lying","pulled","route","saved","shoes","smoke","squad","teach","tests","values","walked","abuse","angry","jersey","laugh","loves","lunch","sector","storm","strike","studio","actor","chain","equal","leads","owners","posts","quiet","split","taxes","twenty","urban","debate","escape","faster","fault","films","ladies","lights","mixed","phase","secure","smile","talent","troops","truck","votes","blame","causes","dying","falls","false","fired","forgot","novel","scored","shirt","shots","slowly","stores","vision","begins","cream","crisis","editor","giant","mayor","minor","orange","pages","signal","stream","talked","theme","usual","voted","voting","walls","bright","brings","chosen","desire","draft","drunk","finds","guilty","humans","medium","papers","spoke","stands","talks","ticket","unable","upset","birds","cycle","fields","goods","holds","mainly","scared","shares","switch","threat","adults","affect","armed","aside","danger","deals","dollar","dreams","empty","faces","folks","gender","kinda","motion","moves","prize","rural","saving","tools","admit","branch","favor","frame","guest","heaven","random","scenes","teeth","afford","assume","bottle","bunch","cheese","detail","fruit","harder","index","parent","prefer","scheme","shift","stood","tight","unlike","weekly","assets","button","combat","crown","crying","excuse","expert","grace","latter","mining","object","rooms","severe","turkey","victim","agents","arrest","attend","carbon","chose","circle","crash","depth","deputy","dirty","earned","error","headed","manner","nearby","noise","origin","panel","plate","relief","retail","roads","shame","ships","surely","bible","cable","client","dates","doors","driven","empire","linked","manage","multi","print","sight","weapon","widely","broad","deaths","drawn","hardly","height","hidden","marine","motor","pounds","reform","sample","seats","solar","stayed","tries","balls","bills","blind","breath","brief","chest","debut","decade","paint","pilot","rising","singer","steam","campus","clubs","comedy","covers","defeat","exact","kinds","loans","quote","swear","trend","wealth","yards","bread","facing","fairly","inner","marked","miller","racing","reply","roman","shower","tower","visual","wheel","barely","faced","filed","fought","gained","junior","marks","pride","repeat","riding","rough","smell","sought","topic","exists","finger"],"hard":["because","through","something","between","another","without","against","someone","company","different","thought","however","getting","looking","business","already","anything","nothing","support","including","believe","national","actually","service","country","children","everyone","general","following","together","president","working","important","friends","control","problem","history","research","several","started","remember","playing","probably","possible","members","question","community","special","million","morning","whether","further","minutes","services","yourself","although","players","building","political","talking","according","available","education","sometimes","college","current","example","program","process","himself","outside","students","instead","thinking","results","running","beautiful","project","account","include","parents","position","similar","happened","military","perfect","personal","security","industry","private","problems","companies","present","training","finally","interest","society","average","brought","certain","medical","original","received","director","exactly","meeting","provide","questions","usually","evidence","official","reading","whatever","countries","federal","feeling","picture","central","changes","forward","science","various","attention","brother","character","football","natural","property","quality","amazing","complete","economic","involved","language","related","serious","article","decided","decision","perhaps","release","situation","written","continue","council","currently","election","financial","foreign","increase","changed","daughter","difficult","hospital","popular","published","starting","systems","version","writing","internet","practice","success","towards","waiting","created","followed","missing","released","schools","district","minister","percent","products","straight","allowed","culture","included","married","officer","respect","response","specific","standard","tonight","century","limited","network","provided","recently","required","student","tomorrow","watching","addition","capital","committee","potential","pressure","station","treatment","western","beginning","campaign","certainly","content","described","despite","husband","leading","message","previous","quickly","reported","section","consider","contact","positive","welcome","earlier","leaving","numbers","studies","winning","computer","episode","favorite","justice","manager","movement","statement","ability","announced","calling","continued","designed","expected","happens","includes","knowledge","subject","developed","generally","material","product","regular","secretary","stories","workers","contract","families","features","finished","growing","insurance","majority","opening","opinion","physical","seriously","approach","biggest","defense","direction","reasons","weekend","awesome","clearly","compared","fighting","imagine","learning","multiple","operation","pictures","protect","telling","address","analysis","details","increased","literally","marriage","necessary","patients","resources","speaking","supposed","yesterday","congress","directly","disease","driving","greater","largest","machine","overall","planning","professor","programs","records","reports","captain","effective","effects","explain","holding","parties","reality","agreement","challenge","comment","equipment","killing","otherwise","primary","purpose","showing","teacher","comments","economy","executive","meaning","mission","officers","politics","produced","therefore","weather","activity","complex","condition","division","evening","freedom","highest","interview","library","located","location","offered","putting","seconds","sitting","standing","walking","attempt","channel","distance","exchange","finding","learned","northern","powerful","reached","receive","religious","species","traffic","wearing","wonderful","airport","animals","appears","benefits","everybody","keeping","partner","solution","sources","southern","stopped","structure","appeared","becomes","covered","critical","digital","mentioned","realize","separate","surface","totally","twitter","wedding","actions","benefit","fashion","feature","hearing","profile","returned","village","authority","becoming","employees","follows","leaders","projects","selling","chairman","edition","happening","healthy","institute","nations","obviously","provides","remains","smaller","somebody","strength","arrived","continues","correct","dangerous","extremely","greatest","improve","negative","prevent","removed","trouble","advantage","customers","dollars","eastern","function","helping","herself","influence","marketing","materials","produce","progress","require","shooting","standards","carried","classes","completed","concept","efforts","housing","journal","neither","patient","possibly","setting","software","thousands","balance","birthday","changing","knowing","managed","request","vehicle","believed","billion","concerned","criminal","cultural","develop","existing","operating","presented","slightly","suggest","surprise","technical","thoughts","variety","violence","weapons","breaking","excited","forever","magazine","ordered","prepared","reference","religion","somewhere","strategy","teachers","accounts","audience","dropped","excellent","figures","medicine","mention","mountain","nuclear","presence","reaction","victory","afternoon","assistant","citizens","classic","clothes","decisions","electric","emergency","entered","entirely","failure","festival","initial","massive","matters","providing","quarter","regional","session","teaching","transfer","watched","willing","windows","accident","advanced","anywhere","articles","bringing","capacity","climate","drinking","fantastic","feelings","governor","hundred","options","policies","promise","proposed","purchase","spending","terrible","treated","turning","command","elements","intended","soldiers","attorney","behavior","brothers","buildings","creating","domestic","expensive","honestly","minimum","planned","suddenly","supreme","younger","ancient","attacks","charges","combined","connected","contains","exercise","express","illegal","methods","officials","performed","selected","shopping","suggested","supported","surprised","transport","accepted","affairs","applied","artists","confirmed","measures","mistake","platform","regarding","relations","requires","schedule","testing","candidate","concern","discuss","elections","emotional","falling","holiday","interests","internal","letters","liberal","listening","payment","perform","recorded","sharing","streets","advance","apartment","chapter","committed","finance","focused","identity","journey","kitchen","maintain","measure","numerous","revealed","affected","aircraft","approved","argument","arrested","claimed","conflict","corporate","documents","extended","factors","flowers","friendly","millions","properly","reduced","residents","revenue","strange","thousand","basically","besides","chicken","collected","context","coverage","determine","display","elected","examples","funding","inspired","launched","ministry","noticed","obvious","passing","positions","remaining","stadium","surgery","trading","whenever","worried","allowing","champion","charged","delivered","estimated","kingdom","moments","opposite","ourselves","remained","selection","serving","struggle","suicide","typically","vehicles","alcohol","assembly","breakfast","capable","carrying","customer","cutting","destroyed","essential","familiar","granted","hundreds","improved","largely","laughing","markets","perfectly","recommend","referred","relevant","sending","answers","creative","dealing","directed","extreme","facility","maximum","newspaper","offering","painting","republic","reserve","returns","territory","tickets","appointed","boyfriend","careful","concerns","delivery","deserve","devices","enjoyed","explained","instance","matches","pacific","realized","receiving","register","singing","typical","universe","warning","attitude","conducted","decades","dedicated","drawing","recovery","replace","represent","reviews","seeking","senator","sentence","trained","academic","academy","accurate","achieve","category","chemical","normally","occurred","permanent","pleasure","storage","anybody","consumer","counter","creation","defined","depending","describe","drivers","exclusive","hopefully","identify","partners","pattern","personnel","pregnant","premier","promote","sleeping","suppose","victims","brilliant","catholic","concert","declared","deliver","doctors","existence","factory","interior","practices","prepare","replaced","somewhat","staying","stronger","updated","writers","absolute","agencies","baseball","bathroom","checked","constant","degrees","democrats","exciting","expansion","heavily","incident","messages","refused","reporting","worldwide","causing","closely","contest","depends","invited","letting","portion","princess","protein","regions","respond","secondary","somehow","suffering","ultimate","unknown","wondering","attached","attacked","battery","conduct","destroy","engaged","experts","expressed","external","fantasy","immediate","license","principal","recognize","regularly","seasons","shipping","smoking","suffered","survive","therapy","witness","adopted","chances","childhood","clinical","commander","democracy","detailed","entitled","exposed","injured","musical","objects","opposed","organized","plastic","protected","purposes","recording","suspect","valuable","approval","aspects","attempts","burning","champions","contain","dancing","document","employee","engineer","fingers","founded","functions","graduate","hanging","islands","memories","monthly","mountains","operate","shoulder","solutions","stations","tradition","visited","achieved","admitted","authors","cabinet","celebrate","chocolate","criticism","extensive","formation","gallery","highway","historic","initially","monster","obtained","promised","returning","speaker","studied","suggests","universal","visitors","wanting","heading","involving","meanwhile","meetings","naturally","offices","payments","practical","primarily","relative","resulting","sessions","supplies","symptoms","temporary","attended","chamber","circuit","clothing","confused","divided","everyday","fishing","household","joining","managers","parking","proposal","province","purchased","rolling","shortly","strongly","technique","accused","adventure","bedroom","carefully","choices","closing","contrast","courses","element","elsewhere","establish","extension","founder","hitting","increases","locations","machines","offensive","package","pointed","poverty","processes","qualified","railway","reaching","sensitive","silence","soldier","superior","violent","actress","alongside","anxiety","charity","clients","compare","contained","cooking","covering","curious","directors","discovery","discussed","encourage","featuring","formula"]}}/*WORDLIST_END*/;
+
+const stage = document.getElementById('stage');
+const flat = document.getElementById('flat');
+const notice = document.getElementById('notice');
+const picker = document.getElementById('picker');
+
+const settings = { level: 'easy', boxes: 8, timed: false, time: 120, hints: true, freeLetter: true, betting: false, sound: true, volume: 3,
+  missLimit: 0, rateFloor: 0, wordClock: 0, fadeTray: false, orderLock: false };   // restrictors: 0 / false = Off
+const FADE_TRAY_MS = 10000;          // Fading tray: letters go blank this long after a board is dealt
+const STATUS = { x: 730, y: 978, w: 580, h: 58 };   // restrictor status window during play (layoutPlay narrows it in Betting mode)
+const RATIO = { x: 80, y: 978, w: 620, h: 58 };     // hits/misses window during play (layoutPlay narrows it in Betting mode)
+const CHIPS = { x: 940, y: 978, w: 200, h: 58 };    // #Bet chips window (Betting mode only)
+const BUY_COST = 10, BET_WIN = 5, WRONG_COST = 2;   // #Bet: chips to buy a letter, paid per won bet word, lost per wrong bet letter
+
+const words = { name: '', easy: [], medium: [], hard: [] };
+const game = { screen: 'setup', boxes: [], tiles: [], score: 0, board: 0, spelled: 0,
+  endAt: 0, shownSec: -1, over: null, used: new Set() };
+let lay = { boxRects: [], cells: [], cell: 0, slots: [] };
+let ui = { buttons: [] };
+let rulesPage = -1;                  // #Rules: page shown over the setup screen, -1 = closed
+let importLines = [];                // plain-language report shown in the setup tray
+let drag = null;                     // {id, offx, offy, x, y, s, target: {b, i} | null}
+let eatClick = false;                // true only between a drop and its own click (#Input onClick ignores it)
+let mode = 'gl';                     // 'gl' or 'flat'
+const dirty = { full: true, rects: [] };   // rects: small changed areas, each redrawn and sent on its own
+
+// --------------------------------------------------------------- #Render
+// #Render | uses: nothing | used by: mkTarget
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+// #Render | uses: makeCanvas | used by: startup (C = live scene, SC = static cabinet cache)
+function mkTarget() {
+  const t = {};
+  for (const k of ['col', 'hgt', 'mr']) {
+    t[k + 'C'] = makeCanvas(W, H);
+    t[k] = t[k + 'C'].getContext('2d', { willReadFrequently: true });
+  }
+  return t;
+}
+const C = mkTarget();     // albedo / height / metal-roughness of the live scene
+const SC = mkTarget();    // same three, cabinet only, drawn once
+
+// #Render | uses: dirty | used by: every state change, frame()
+function markAll() { dirty.full = true; }
+// #Render | uses: dirty | used by: Input (drag), Game (timer/fade), frame (hint ghosts)
+function markDirty(r) {
+  if (!r || dirty.full) return;
+  const x0 = Math.max(0, Math.floor(r.x - 4)), y0 = Math.max(0, Math.floor(r.y - 4));
+  const x1 = Math.min(W, Math.ceil(r.x + r.w + 4)), y1 = Math.min(H, Math.ceil(r.y + r.h + 4));
+  if (x1 <= x0 || y1 <= y0) return;
+  dirty.rects.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+  if (dirty.rects.length > 32) markAll();      // too many pieces: one full redraw is cheaper
+}
+
+// --------------------------------------------------------------- #Lens
+// #Lens | uses: LENS_K | used by: toLogical (mouse). Shader has the same formula with the same K.
+function lens(u, v) {
+  let px = u * 2 - 1, py = v * 2 - 1;
+  const f = (1 + LENS_K * (px * px + py * py)) / (1 + LENS_K);
+  return [px * f * 0.5 + 0.5, py * f * 0.5 + 0.5];
+}
+
+// --------------------------------------------------------------- #Render (WebGL)
+let gl = null, prog = null, tex = {}, uni = {};
+const VS = 'attribute vec2 a;void main(){gl_Position=vec4(a,0.0,1.0);}';
+const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D tCol, tHgt, tMr;
+uniform vec2 uRes, uTex;
+uniform float uBump;
+uniform float uFlash;   // marquee bulb light (0 = idle), driven by the light show
+uniform vec3 uFlare;    // drop-target lens flare: xy = slot centre (0..1), z = strength (0 = off)
+uniform vec2 uFlareAnim; // x = grow (0..1) after holding still, y = time in seconds (drift / breathing)
+uniform vec3 uHeld;     // the letter being dragged is a light: xy = its centre (0..1), z = strength (0 = nothing held)
+const float K = ${LENS_K.toFixed(6)};
+const float PI = 3.14159265;
+vec2 lensF(vec2 uv){ vec2 p = uv*2.0-1.0; float r2 = dot(p,p); p *= (1.0+K*r2)/(1.0+K); return p*0.5+0.5; }
+float hash(float n){ return fract(sin(n*12.9898)*43758.5453); }
+float hash2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(hash2(i), hash2(i+vec2(1.0,0.0)), f.x), mix(hash2(i+vec2(0.0,1.0)), hash2(i+vec2(1.0,1.0)), f.x), f.y); }
+float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { v += a * vnoise(p); p *= 2.1; a *= 0.5; } return v; }
+// Dirty lens: smudges, dust specks and a fingerprint, fixed on the screen (lens) surface. 0 = clean.
+float lensDirt(vec2 uv, float asp){
+  vec2 p = uv * vec2(asp, 1.0);
+  float smudge = smoothstep(0.52, 0.78, fbm(p * 3.0 + 7.3)) * 0.55;
+  vec2 cell = floor(p * 45.0), fp = fract(p * 45.0);
+  float h = hash2(cell), r = 0.08 + 0.22 * hash2(cell + 3.1);
+  float speck = step(0.86, h) * smoothstep(r, r * 0.3, length(fp - vec2(hash2(cell + 1.7), hash2(cell + 5.9))));
+  vec2 fq = (p - vec2(0.62 * asp, 0.40)) * vec2(1.0, 1.35);
+  float fr = length(fq);
+  float print = (0.5 + 0.5 * sin(fr * 420.0 + fbm(p * 12.0) * 7.0)) * smoothstep(0.09, 0.03, fr) * 0.4;
+  vec2 q = uv * 2.0 - 1.0;
+  float corner = smoothstep(0.75, 1.35, length(q));                 // grime builds up toward the corners
+  float cspeck = step(0.7, h) * smoothstep(r, r * 0.3, length(fp - vec2(hash2(cell + 1.7), hash2(cell + 5.9))));
+  return smudge * (1.0 + 1.5 * corner) + speck * 0.8 + cspeck * corner * 0.9 + corner * fbm(p * 6.0) * 0.5 + print;
+}
+float hgt(vec2 s){ return texture2D(tHgt, s).r; }
+vec3 ggx(vec3 n, vec3 v, vec3 l, vec3 alb, float metal, float rough, vec3 F0){
+  vec3 h = normalize(v+l);
+  float NdL = max(dot(n,l),0.0), NdV = max(dot(n,v),0.001), NdH = max(dot(n,h),0.0), VdH = max(dot(v,h),0.0);
+  float a = rough*rough, a2 = a*a;
+  float d = NdH*NdH*(a2-1.0)+1.0;
+  float D = a2/(PI*d*d);
+  float k = (rough+1.0)*(rough+1.0)/8.0;
+  float G = (NdV/(NdV*(1.0-k)+k))*(NdL/(NdL*(1.0-k)+k));
+  vec3 F = F0+(1.0-F0)*pow(1.0-VdH,5.0);
+  vec3 spec = D*G*F/(4.0*NdV*NdL+0.0001);
+  vec3 kd = (1.0-F)*(1.0-metal);
+  return (kd*alb/PI+spec)*NdL;
+}
+void main(){
+  vec2 uv = vec2(gl_FragCoord.x/uRes.x, 1.0-gl_FragCoord.y/uRes.y);
+  vec2 s = lensF(uv);
+  if (s.x<0.0 || s.x>1.0 || s.y<0.0 || s.y>1.0) { gl_FragColor = vec4(0.0,0.0,0.0,1.0); return; }
+  vec2 px = 1.0/uTex;
+  float hc = hgt(s);
+  float hl = hgt(s-vec2(px.x,0.0)), hr = hgt(s+vec2(px.x,0.0));
+  float hu = hgt(s-vec2(0.0,px.y)), hd = hgt(s+vec2(0.0,px.y));
+  vec3 alb = pow(texture2D(tCol,s).rgb, vec3(2.2));
+  vec3 mr = texture2D(tMr,s).rgb;
+  float metal = mr.r, rough = clamp(mr.g,0.06,1.0), emit = mr.b;   // b = glow (locked-in letter cooling)
+  vec3 n = vec3((hl-hr)*uBump, (hu-hd)*uBump, 1.0);
+  if (metal > 0.5) {                       // brushed-metal grain
+    float row = floor(s.y*uTex.y);
+    float g = hash(row)*0.6 + hash(row*1.7+floor(s.x*uTex.x/53.0))*0.4;
+    alb *= 0.9+0.2*g;
+    rough = clamp(rough+(g-0.5)*0.12,0.06,1.0);
+    n.y += (g-0.5)*0.06;
+  }
+  n = normalize(n);
+  vec3 v = vec3(0.0,0.0,1.0);
+  float asp = uTex.x/uTex.y;
+  vec3 P = vec3(s.x*asp, s.y, hc*0.04);
+  vec3 F0 = mix(vec3(0.04), alb, metal);
+  vec3 col = vec3(0.0);
+  vec3 L1 = vec3(0.30*asp,-0.35,0.85)-P; float d1 = dot(L1,L1);
+  col += ggx(n,v,normalize(L1),alb,metal,rough,F0)*vec3(1.0,0.9,0.75)*2.6/(0.3+d1);
+  vec3 L2 = vec3(0.85*asp,1.25,0.70)-P; float d2 = dot(L2,L2);
+  col += ggx(n,v,normalize(L2),alb,metal,rough,F0)*vec3(0.7,0.8,1.0)*1.3/(0.3+d2);
+  vec3 L3 = vec3(0.5*asp,0.14,0.60)-P; float d3 = dot(L3,L3);   // bulb light: out in front of the marquee, washing the cabinet
+  col += ggx(n,v,normalize(L3),alb,metal,rough,F0)*vec3(1.0,0.85,0.6)*uFlash*2.2/(0.15+d3);
+  if (uHeld.z > 0.0) {                      // light carried by the held letter, just above it
+    vec3 L4 = vec3(uHeld.x*asp, uHeld.y, 0.09)-P; float d4 = dot(L4,L4);
+    col += ggx(n,v,normalize(L4),alb,metal,rough,F0)*vec3(1.0,0.85,0.62)*uHeld.z*0.15/(0.02+d4);
+  }
+  vec3 r = reflect(-v,n);                   // simple environment reflection
+  float up = clamp(-r.y*0.5+0.5,0.0,1.0);
+  vec3 env = mix(vec3(0.05,0.04,0.035), vec3(1.0,0.9,0.75), smoothstep(0.2,0.9,up));
+  env += vec3(0.6)*smoothstep(0.85,1.0,1.0-abs(r.x-0.35))*(1.0-rough);
+  env = mix(env, vec3(0.35,0.31,0.27), rough);
+  float NdV = max(n.z,0.0);
+  vec3 Fe = F0+(max(vec3(1.0-rough),F0)-F0)*pow(1.0-NdV,5.0);
+  col += env*Fe + alb*(1.0-metal)*0.28;
+  col += alb*emit*3.0;                      // glow: surface shines on its own
+  col = col/(1.0+col);
+  col = pow(col, vec3(1.0/2.2));
+  float dirtLit = 0.0;                      // how much light falls on the dirty lens here
+  if (uFlare.z > 0.0) {                     // lens flare from the glowing drop slot: halo, streak, two ghosts
+    float g = uFlareAnim.x, tt = uFlareAnim.y, sc = 1.0 + 0.6 * g;     // holding still: grow, tilt, drift, breathe
+    vec2 d = (s - uFlare.xy) * vec2(asp, 1.0);
+    float dd = dot(d, d) / (sc * sc);
+    float an = 0.06 * g * sin(tt * 0.9), ca = cos(an), sa = sin(an);
+    vec2 dr = vec2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
+    float fl = exp(-dd / 0.0016) * 0.3 + exp(-dd / 0.03) * 0.2   // soft centre so the held letter stays readable
+             + exp(-dr.y * dr.y / (0.00003 * sc)) * exp(-abs(dr.x) / (0.22 * (1.0 + g))) * 0.55 * (1.0 + 0.3 * g);
+    vec2 c1 = vec2(1.0) - uFlare.xy + (uFlare.xy - 0.5) * 0.08 * g * sin(tt * 0.7);
+    vec2 c2 = vec2(0.5) + (vec2(0.5) - uFlare.xy) * (0.45 + 0.08 * g * cos(tt * 0.6));
+    vec2 g1 = (s - c1) * vec2(asp, 1.0), g2 = (s - c2) * vec2(asp, 1.0);
+    fl += smoothstep(0.045 * sc, 0.025 * sc, length(g1)) * 0.10 + smoothstep(0.03 * sc, 0.015 * sc, length(g2)) * 0.08;
+    fl *= 1.0 + 0.12 * g * sin(tt * 2.2);
+    col += vec3(1.0, 0.78, 0.45) * fl * uFlare.z;
+    vec2 qq = uv * 2.0 - 1.0;
+    dirtLit += (exp(-dd / 0.06) + 0.35 * exp(-dd / 0.3)) * uFlare.z * (0.6 + 0.8 * g)   // flare light falling on the lens
+              + smoothstep(0.75, 1.35, length(qq)) * 0.25 * uFlare.z;                     // corners catch a little of it too
+  }
+  if (uHeld.z > 0.0) {                      // the held letter's glow also shows the lens dust near it
+    vec2 dh = (s - uHeld.xy) * vec2(asp, 1.0);
+    float hd = dot(dh, dh);
+    dirtLit += exp(-hd / 0.05) * uHeld.z * 0.8;
+    col += vec3(1.0, 0.8, 0.5) * (exp(-hd / 0.006) * 0.18 + exp(-hd / 0.03) * 0.08) * uHeld.z;   // soft halo, no streak / ghosts
+  }
+  if (dirtLit > 0.0) col += vec3(1.0, 0.86, 0.62) * lensDirt(uv, asp) * dirtLit * 0.35;   // grease and dust show only in light
+  vec2 q = uv*2.0-1.0;
+  float edge = min(min(s.x,1.0-s.x),min(s.y,1.0-s.y));
+  col *= smoothstep(0.0,0.015,edge)*(1.0-0.22*dot(q,q));
+  gl_FragColor = vec4(col,1.0);
+}`;
+
+// #Render | uses: gl | used by: initGL
+function compile(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error('shader compile: ' + gl.getShaderInfoLog(sh));
+  return sh;
+}
+// #Render | uses: compile, VS, FS, goFlat | used by: startup. Returns false if WebGL can't run.
+function initGL() {
+  try {
+    gl = stage.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false })
+      || stage.getContext('experimental-webgl');
+    if (!gl) throw new Error('no WebGL context');
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('shader link: ' + gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'a');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    ['col', 'hgt', 'mr'].forEach((k, unit) => {
+      const t = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      tex[k] = { t, unit };
+    });
+    gl.uniform1i(gl.getUniformLocation(prog, 'tCol'), 0);
+    gl.uniform1i(gl.getUniformLocation(prog, 'tHgt'), 1);
+    gl.uniform1i(gl.getUniformLocation(prog, 'tMr'), 2);
+    uni.res = gl.getUniformLocation(prog, 'uRes');
+    uni.flash = gl.getUniformLocation(prog, 'uFlash');
+    uni.flare = gl.getUniformLocation(prog, 'uFlare');
+    uni.flareAnim = gl.getUniformLocation(prog, 'uFlareAnim');
+    uni.held = gl.getUniformLocation(prog, 'uHeld');
+    gl.uniform2f(gl.getUniformLocation(prog, 'uTex'), W, H);
+    gl.uniform1f(gl.getUniformLocation(prog, 'uBump'), 18.0);
+    stage.addEventListener('webglcontextlost', e => { e.preventDefault(); goFlat('The 3D view stopped working'); });
+    console.log('[WordGame] 3D view ready');
+    return true;
+  } catch (err) {
+    console.error('[WordGame] 3D view could not start:', err);
+    return false;
+  }
+}
+// #Render | uses: gl, tex, C | used by: render (full redraw)
+function uploadFull() {
+  for (const k of ['col', 'hgt', 'mr']) {
+    gl.activeTexture(gl.TEXTURE0 + tex[k].unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex[k].t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, C[k + 'C']);
+  }
+}
+// #Render | uses: gl, tex, C | used by: render (partial redraw; only the changed rectangle is sent)
+function uploadRect(r) {
+  for (const k of ['col', 'hgt', 'mr']) {
+    const img = C[k].getImageData(r.x, r.y, r.w, r.h);
+    gl.activeTexture(gl.TEXTURE0 + tex[k].unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex[k].t);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, r.w, r.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(img.data.buffer));
+  }
+}
+// #Render #Fallback | uses: gl, stage, flat, C, flashLevel, flareState, heldLevel, drag | used by: render, resize
+function present() {
+  if (mode === 'gl') {
+    gl.viewport(0, 0, stage.width, stage.height);
+    gl.uniform2f(uni.res, stage.width, stage.height);
+    gl.uniform1f(uni.flash, flashLevel(performance.now()));
+    const fl = flareState(); gl.uniform3f(uni.flare, fl[0], fl[1], fl[2]);
+    gl.uniform2f(uni.flareAnim, drag ? drag.grow || 0 : 0, performance.now() / 1000);
+    const hl = heldLevel(); gl.uniform3f(uni.held, drag ? (drag.x + drag.s / 2) / W : 0, drag ? (drag.y + drag.s / 2) / H : 0, hl);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  } else {
+    flat.getContext('2d').drawImage(C.colC, 0, 0, flat.width, flat.height);
+  }
+}
+let needPresent = false;              // redraw the screen only (no picture uploads), e.g. the moving lens flare
+// #Render | uses: dirty, needPresent, drawScene, uploadFull, uploadRect, present | used by: frame
+function render() {
+  if (!dirty.full && !dirty.rects.length) { if (needPresent) { needPresent = false; present(); } return; }
+  needPresent = false;
+  if (dirty.full) {
+    drawScene(C);
+    if (mode === 'gl') uploadFull();
+  } else {
+    for (const r of dirty.rects) {
+      for (const k of ['col', 'hgt', 'mr']) { C[k].save(); C[k].beginPath(); C[k].rect(r.x, r.y, r.w, r.h); C[k].clip(); }
+      drawScene(C);
+      for (const k of ['col', 'hgt', 'mr']) C[k].restore();
+      if (mode === 'gl') uploadRect(r);
+    }
+  }
+  dirty.full = false; dirty.rects = [];
+  present();
+}
+
+// --------------------------------------------------------------- #Fallback
+// #Fallback | uses: stage, flat, notice, resize, markAll | used by: startup, webglcontextlost
+function goFlat(why) {
+  console.warn('[WordGame] Using flat view. Reason:', why);
+  mode = 'flat';
+  stage.style.display = 'none';
+  flat.style.display = 'block';
+  notice.textContent = 'The 3D look is not available on this browser, so the game is shown flat. Everything still plays the same.';
+  notice.style.display = 'block';
+  resize(); markAll();
+}
+// #Render #Fallback | uses: stage, flat, present | used by: startup, window resize
+function resize() {
+  const cv = mode === 'gl' ? stage : flat;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  let cw = vw, ch = vw * 9 / 16;
+  if (ch > vh) { ch = vh; cw = vh * 16 / 9; }
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
+  cv.style.left = ((vw - cw) / 2) + 'px'; cv.style.top = ((vh - ch) / 2) + 'px';
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  if (mode === 'gl') present(); else markAll();
+}
+
+// --------------------------------------------------------------- #Draw helpers
+// #Draw | uses: nothing | used by: all draw functions
+function gray(h) { const v = Math.round(Math.max(0, Math.min(1, h)) * 255); return `rgb(${v},${v},${v})`; }
+// #Draw | uses: nothing | used by: fillAll, bevelRect (b channel = glow, read by the shader)
+function mrStyle(metal, rough, emit) { return `rgb(${Math.round(metal * 255)},${Math.round(rough * 255)},${Math.round((emit || 0) * 255)})`; }
+// #Draw | uses: nothing | used by: drawTile
+function mixHex(a, b, t) {
+  const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const A = p(a), B = p(b);
+  return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`;
+}
+// #Draw | uses: nothing | used by: fillAll, bevelRect
+function rrPath(ctx, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+// #Draw | uses: rrPath, gray, mrStyle | used by: drawCabinet, drawOver, drawButton
+function fillAll(T, x, y, w, h, r, albedo, height, metal, rough) {
+  rrPath(T.col, x, y, w, h, r); T.col.fillStyle = albedo; T.col.fill();
+  if (height != null) { rrPath(T.hgt, x, y, w, h, r); T.hgt.fillStyle = gray(height); T.hgt.fill(); }
+  if (metal != null) { rrPath(T.mr, x, y, w, h, r); T.mr.fillStyle = mrStyle(metal, rough); T.mr.fill(); }
+}
+// #Draw | uses: rrPath, gray, mrStyle | used by: drawFrame, drawButton, drawTile, drawCabinet, drawBoxes
+// Paints one shape on all three canvases; height ramps from h0 at the edge to h1 at b pixels in. emit = glow (0 if left out).
+function bevelRect(T, x, y, w, h, r, b, h0, h1, albedo, metal, rough, emit) {
+  rrPath(T.col, x, y, w, h, r); T.col.fillStyle = albedo; T.col.fill();
+  rrPath(T.mr, x, y, w, h, r); T.mr.fillStyle = mrStyle(metal, rough, emit); T.mr.fill();
+  const steps = Math.max(1, Math.ceil(b / 1.5));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, ins = t * b, e = t * t * (3 - 2 * t);
+    rrPath(T.hgt, x + ins, y + ins, w - 2 * ins, h - 2 * ins, Math.max(0, r - ins));
+    T.hgt.fillStyle = gray(h0 + (h1 - h0) * e);
+    T.hgt.fill();
+  }
+}
+// #Draw | uses: gray | used by: drawMarquee, drawSetup, drawPanel, drawReport, drawTile, drawButton, drawRatio, drawStatus, drawOver, drawPerf, drawHint
+// Text on the color canvas; if height is given, also pressed into the height canvas (engraved).
+// track = extra letter spacing in px (spaced capitals); ignored by browsers without letterSpacing.
+function textAll(T, str, x, y, font, color, height, align, track) {
+  for (const k of height != null ? ['col', 'hgt'] : ['col']) {
+    const c = T[k];
+    c.font = font; c.textAlign = align || 'center'; c.textBaseline = 'middle';
+    if ('letterSpacing' in c) c.letterSpacing = (track || 0) + 'px';
+    c.fillStyle = k === 'col' ? color : gray(height);
+    c.fillText(str, x, y);
+    if ('letterSpacing' in c) c.letterSpacing = '0px';
+  }
+}
+// #Draw | uses: nothing | used by: every draw function that writes text
+// Built-in geometric fonts only (no downloads), best first.
+const FF = "Futura, 'Century Gothic', 'Avenir Next', 'Gill Sans', 'Gill Sans MT', 'Trebuchet MS', sans-serif";
+// #Draw | uses: FF | used by: every draw function that writes text
+function font(px, bold) { return (bold ? 'bold ' : '') + Math.round(px) + 'px ' + FF; }
+// #Draw | Art Deco palette | used by: all draw functions
+const PAL = { brassText: '#e6c57c', brassDim: '#6e5f42', cream: '#efe6d2', ink: '#16141a', glass: '#07070b',
+  lacquer: '#141218', amber: '#f2c04a', good: '#a8e890', bad: '#ff8a7a', soft: '#cfc4ac' };
+// #Draw | uses: T.col | used by: drawCabinet, drawFrame, drawButton, drawTile, drawBoxes, drawHint (via strokeAll)
+// Brushed brass, lit from above.
+function brass(T, y0, y1) {
+  const g = T.col.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(0, '#f2dc9a'); g.addColorStop(0.35, '#c9a14a'); g.addColorStop(0.7, '#7d5f24'); g.addColorStop(1, '#d8b868');
+  return g;
+}
+// #Draw | uses: gray, mrStyle | used by: drawCabinet, drawPanel
+// Strokes the current path builder on all three canvases (raised brass line work).
+function strokeAll(T, build, width, color, height, metal, rough) {
+  for (const k of ['col', 'hgt', 'mr']) {
+    const c = T[k];
+    c.beginPath(); build(c);
+    c.lineWidth = width; c.lineCap = 'round'; c.lineJoin = 'round';
+    c.strokeStyle = k === 'col' ? color : k === 'hgt' ? gray(height) : mrStyle(metal, rough);
+    c.stroke();
+  }
+}
+// #Draw | uses: bevelRect, brass, rrPath, PAL | used by: drawCabinet, drawRatio, drawStatus, drawOver, drawPerf
+// Brass bezel with a dark glass window inside; the glass is smooth (catches the lights) with a faint diagonal sheen.
+function drawFrame(T, x, y, w, h, bezel) {
+  const z = bezel || 10;
+  bevelRect(T, x, y, w, h, 12, Math.min(8, z - 2), 0.5, 0.7, brass(T, y, y + h), 1, 0.3);
+  const gx = x + z, gy = y + z, gw = w - 2 * z, gh = h - 2 * z;
+  bevelRect(T, gx, gy, gw, gh, 6, 5, 0.7, 0.3, PAL.glass, 0, 0.08);
+  const c = T.col; c.save(); rrPath(c, gx, gy, gw, gh, 6); c.clip();
+  const g = c.createLinearGradient(gx, gy, gx + Math.min(gw, gh * 3), gy + gh);
+  g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.42, 'rgba(255,255,255,0)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.07)'); g.addColorStop(0.58, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g; c.fillRect(gx, gy, gw, gh); c.restore();
+}
+
+// --------------------------------------------------------------- #Draw scene parts
+// #Draw | uses: fillAll, bevelRect, brass, strokeAll, drawFrame, drawFan, MARQUEE, TRAY, PAL | used by: startup (into SC, once)
+// Art Deco cabinet: brass outer trim, black lacquer body, double pinstripe, corner fans, bulb-lit marquee.
+function drawCabinet(T) {
+  fillAll(T, 0, 0, W, H, 0, '#050405', 0.2, 0, 0.9);
+  bevelRect(T, 16, 16, W - 32, H - 32, 44, 14, 0.45, 0.72, brass(T, 16, H - 16), 1, 0.3);
+  const lac = T.col.createLinearGradient(0, 38, 0, H - 38);
+  lac.addColorStop(0, '#1b1820'); lac.addColorStop(0.5, '#0f0d12'); lac.addColorStop(1, '#08070a');
+  bevelRect(T, 38, 38, W - 76, H - 76, 30, 10, 0.72, 0.5, lac, 0, 0.14);
+  const br = brass(T, 38, H - 38);
+  for (const ins of [12, 20]) strokeAll(T, c => rrPath(c, 38 + ins, 38 + ins, W - 76 - 2 * ins, H - 76 - 2 * ins, 24), ins === 12 ? 2.5 : 1.2, br, 0.56, 1, 0.3);
+  drawFan(T, 64, 142, 1);
+  drawFan(T, W - 64, 142, -1);
+  drawFrame(T, MARQUEE.x, MARQUEE.y, MARQUEE.w, MARQUEE.h, 16);
+  bevelRect(T, 80, 652, 1760, 10, 5, 4, 0.5, 0.64, brass(T, 652, 662), 1, 0.3);
+  T.col.save(); for (const k of ['col', 'hgt', 'mr']) {                    // centre diamond on the divider
+    const c = T[k]; c.beginPath(); c.moveTo(W / 2, 640); c.lineTo(W / 2 + 22, 657); c.lineTo(W / 2, 674); c.lineTo(W / 2 - 22, 657); c.closePath();
+    c.fillStyle = k === 'col' ? brass(T, 640, 674) : k === 'hgt' ? gray(0.7) : mrStyle(1, 0.28); c.fill(); }
+  T.col.restore();
+  drawFrame(T, TRAY.x, TRAY.y, TRAY.w, TRAY.h);
+}
+// #Draw | uses: strokeAll, brass | used by: drawCabinet
+// Quarter sunburst fan in a top corner: rays and stepped arcs. dir 1 = opens to the right, -1 = to the left.
+function drawFan(T, cx, cy, dir) {
+  const br = brass(T, cy - 120, cy);
+  for (const r of [40, 70, 100]) strokeAll(T, c => c.arc(cx, cy, r, dir > 0 ? -Math.PI / 2 : Math.PI, dir > 0 ? 0 : -Math.PI / 2), 2, br, 0.58, 1, 0.3);
+  for (let i = 0; i <= 6; i++) {
+    const a = -Math.PI / 2 + i * (Math.PI / 2) / 6, ex = Math.cos(a) * dir, ey = Math.sin(a);
+    strokeAll(T, c => { c.moveTo(cx + ex * 18, cy + ey * 18); c.lineTo(cx + ex * 160, cy + ey * 160 * 0.62); }, 1.6, br, 0.57, 1, 0.3);
+  }
+}
+// --------------------------------------------------------------- #Show (marquee light show)
+const LETTER_SHOW_MS = 800, WORD_SHOW_MS = 2500, BULB_IDLE = 0.55;
+const SHOW = { kind: null, start: 0 };
+// #Show | uses: SHOW | used by: onUp (right letter), checkBox (word solved)
+// A word show is never cut short by a letter show.
+function startShow(kind) {
+  const now = performance.now();
+  if (kind === 'letter' && SHOW.kind === 'word' && now - SHOW.start < WORD_SHOW_MS) return;
+  SHOW.kind = kind; SHOW.start = now;
+}
+// #Show | uses: SHOW | used by: bulbLevel, flashLevel, frame
+function showT(now) {
+  if (!SHOW.kind) return null;
+  const t = now - SHOW.start;
+  return t < (SHOW.kind === 'word' ? WORD_SHOW_MS : LETTER_SHOW_MS) ? t : null;
+}
+// #Show | uses: SHOW, showT, BULB_IDLE | used by: drawBulbs
+// Brightness of bulb i (0..1). Letter = a fast chase; word = every-other-bulb strobe. Both fade back to idle.
+function bulbLevel(i, now) {
+  const t = showT(now);
+  if (t == null) return BULB_IDLE;
+  if (SHOW.kind === 'letter') {
+    const env = 1 - t / LETTER_SHOW_MS, lit = (((i - Math.floor(t / 25)) % 6) + 6) % 6 === 0 ? 1 : 0.25;
+    return BULB_IDLE * (1 - env) + lit * env;
+  }
+  const env = 1 - Math.pow(t / WORD_SHOW_MS, 2), lit = (i + Math.floor(t / 100)) % 2 === 0 ? 1 : 0.15;
+  return BULB_IDLE * (1 - env) + lit * env;
+}
+// #Show #Render | uses: SHOW, showT | used by: present (shader uFlash)
+// Strength of the light the bulbs throw onto the cabinet.
+function flashLevel(now) {
+  const t = showT(now);
+  if (t == null) return 0;
+  if (SHOW.kind === 'letter') return 0.9 * (1 - t / LETTER_SHOW_MS);
+  return 3.2 * (1 - Math.pow(t / WORD_SHOW_MS, 2)) * (0.55 + 0.45 * (Math.floor(t / 100) % 2));
+}
+// #Show | uses: MARQUEE | used by: frame
+function bulbStrips() {
+  return [{ x: MARQUEE.x, y: MARQUEE.y, w: MARQUEE.w, h: 16 }, { x: MARQUEE.x, y: MARQUEE.y + MARQUEE.h - 16, w: MARQUEE.w, h: 16 }];
+}
+// #Draw #Show | uses: MARQUEE, bulbLevel, SHOW, showT, mixHex, gray, mrStyle | used by: drawScene
+// Bulbs along the marquee's top and bottom bezel, drawn live; brightness feeds the glow channel.
+function drawBulbs(T) {
+  const now = performance.now(), t = showT(now);
+  const white = SHOW.kind === 'word' && t != null && Math.floor(t / 200) % 2 === 1;
+  let i = 0;
+  for (let x = MARQUEE.x + 26; x <= MARQUEE.x + MARQUEE.w - 26; x += 34, i++) {
+    const b = bulbLevel(i, now), col = mixHex('#4a3a20', white ? '#ffffff' : '#fff0c8', b);
+    for (const y of [MARQUEE.y + 8, MARQUEE.y + MARQUEE.h - 8]) {
+      for (const k of ['col', 'hgt', 'mr']) {
+        const c = T[k]; c.beginPath(); c.arc(x, y, 4.5, 0, Math.PI * 2);
+        c.fillStyle = k === 'col' ? col : k === 'hgt' ? gray(0.8) : mrStyle(0, 0.3, b); c.fill();
+      }
+    }
+  }
+}
+// #Draw | uses: textAll, font, PAL, game, settings, LEVEL_NAME, MULT | used by: drawScene
+function drawMarquee(T) {
+  let s;
+  if (game.screen === 'setup') s = 'SET UP YOUR GAME';
+  else {
+    s = `Score ${game.score}   ·   ${LEVEL_NAME[settings.level]} ×${MULT[settings.level]}   ·   Board ${game.board}`;
+    if (settings.timed) {
+      const sec = Math.max(0, game.shownSec);
+      s += `   ·   Time ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    }
+  }
+  textAll(T, s.toUpperCase(), W / 2, MARQUEE.y + MARQUEE.h / 2 + 2, font(34, true), PAL.brassText, null, 'center', 4);
+}
+// #Draw | uses: bevelRect, brass, textAll, font, PAL | used by: drawSetup, drawScene, drawOver, drawPerf
+// Deco buttons: black lacquer with a brass rim and brass lettering; selected = solid brass, black lettering.
+function drawButton(T, b) {
+  const lbl = b.label.toUpperCase(), cx = b.x + b.w / 2, cy = b.y + b.h / 2 + 2;
+  const fs = Math.min(28, b.h * 0.42);
+  if (b.kind === 'val') {
+    bevelRect(T, b.x, b.y, b.w, b.h, 10, 6, 0.5, 0.68, brass(T, b.y, b.y + b.h), 1, 0.3);
+    bevelRect(T, b.x + 6, b.y + 6, b.w - 12, b.h - 12, 6, 5, 0.68, 0.34, PAL.glass, 0, 0.08);
+    textAll(T, lbl, cx, cy, font(fs + 4, true), b.dis ? PAL.brassDim : PAL.cream, null, 'center', 1);
+    return;
+  }
+  if (b.dis) {
+    bevelRect(T, b.x, b.y, b.w, b.h, 10, 4, 0.5, 0.58, '#3a3228', 1, 0.6);
+    bevelRect(T, b.x + 3, b.y + 3, b.w - 6, b.h - 6, 8, 3, 0.58, 0.56, '#0e0d10', 0, 0.4);
+    textAll(T, lbl, cx, cy, font(fs, true), PAL.brassDim, null, 'center', 2);
+    return;
+  }
+  if (b.sel) {
+    bevelRect(T, b.x, b.y, b.w, b.h, 10, 8, 0.5, 0.76, brass(T, b.y, b.y + b.h), 1, 0.26);
+    textAll(T, lbl, cx, cy, font(fs, true), PAL.ink, 0.68, 'center', 2);
+    return;
+  }
+  bevelRect(T, b.x, b.y, b.w, b.h, 10, 5, 0.5, 0.72, brass(T, b.y, b.y + b.h), 1, 0.3);
+  bevelRect(T, b.x + 4, b.y + 4, b.w - 8, b.h - 8, 8, 5, 0.72, 0.66, PAL.lacquer, 0, 0.16);
+  textAll(T, lbl, cx, cy, font(fs, true), PAL.brassText, null, 'center', 2);
+}
+// #Draw #Setup | uses: strokeAll, brass, textAll, font, PAL | used by: drawSetup
+// Framed panel: double brass outline with its title set into the top line.
+function drawPanel(T, x, y, w, h, title) {
+  const br = brass(T, y, y + h);
+  strokeAll(T, c => rrPath(c, x, y, w, h, 14), 2.2, br, 0.57, 1, 0.3);
+  strokeAll(T, c => rrPath(c, x + 7, y + 7, w - 14, h - 14, 10), 1, br, 0.55, 1, 0.3);
+  T.col.font = font(24, true); const tw = T.col.measureText(title).width + title.length * 5 + 40;
+  T.col.fillStyle = PAL.lacquer; T.col.fillRect(x + w / 2 - tw / 2, y - 14, tw, 28);
+  textAll(T, title, x + w / 2, y + 1, font(24, true), PAL.brassText, null, 'center', 5);
+}
+// #Draw #Setup | uses: drawPanel, textAll, font, PAL, drawButton, drawReport, drawRules, rulesPage, ui.buttons | used by: drawScene
+function drawSetup(T) {
+  drawPanel(T, 110, 150, 1100, 495, 'GAME');
+  drawPanel(T, 1230, 150, 620, 495, 'RESTRICTORS');
+  const f = font(28, true), f2 = font(26, true), c = PAL.brassText, ry = k => 166 + 70 * k + 29;   // rows 70 apart
+  ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK'].forEach((t, k) => textAll(T, t, 1255, ry(k), f2, c, null, 'left', 2));
+  ['DIFFICULTY', 'WORD BOXES', 'TIMER', 'TIME LIMIT', 'HINTS', 'FREE LETTER', 'BETTING'].forEach((t, k) => textAll(T, t, 150, ry(k), f, c, null, 'left', 3));
+  if (rulesPage < 0) for (const b of ui.buttons) drawButton(T, b);
+  drawReport(T);
+  if (rulesPage < 0) textAll(T, 'SOUND', 860, TRAY.y + TRAY.h - 48, font(26, true), PAL.brassText, null, 'left', 3);
+  if (rulesPage >= 0) drawRules(T);
+}
+// #Draw #Import | uses: importLines, words, settings, textAll, font, PAL | used by: drawSetup
+// The import report lives in the tray window of the setup screen.
+function drawReport(T) {
+  const lines = importLines.slice(0, 8);
+  const n = words[settings.level].length, L = LEVEL_NAME[settings.level];
+  if (n === 0) lines.push({ k: 'bad', t: `There are no ${L} words in this list. Pick another level or load a different list.` });
+  else if (n < settings.boxes) lines.push({ k: 'warn', t: `This list only has ${n} ${L} ${n === 1 ? 'word' : 'words'}, so the board will have ${n} ${n === 1 ? 'box' : 'boxes'}.` });
+  const col = { ok: PAL.cream, warn: PAL.amber, bad: PAL.bad };
+  lines.forEach((ln, i) => textAll(T, ln.t, TRAY.x + 36, TRAY.y + 40 + i * 28, font(22), col[ln.k] || col.ok, null, 'left'));
+}
+// #Draw | uses: bevelRect, brass, textAll, font, mixHex, PAL | used by: drawBoxes, drawTray, drawDrag
+// Cream enamel tile with a thin brass rim and a geometric engraved letter. lift raises it (dragged tile).
+// heat 1 = red hot (just locked in), 0 = normal. ch '' = blank tile (Fading tray).
+// glow 0..1 = held letter shining from its body and rim (the letter itself stays dark and readable).
+function drawTile(T, x, y, s, ch, lift, heat, glow) {
+  const k = Math.max(0, Math.min(1, heat || 0)), gl0 = Math.max(0, Math.min(1, glow || 0));
+  const top = Math.min(1, 0.8 + lift), rim = Math.max(2, s * 0.07);
+  bevelRect(T, x, y, s, s, s * 0.12, rim, 0.6 + lift, top, brass(T, y, y + s), 1, 0.3, gl0 * 0.7);
+  bevelRect(T, x + rim, y + rim, s - 2 * rim, s - 2 * rim, s * 0.08, s * 0.06, top, top - 0.02, mixHex(PAL.cream, '#ff4a14', k), 0, 0.34, Math.max(k, gl0 * 0.55));
+  if (ch) textAll(T, ch.toUpperCase(), x + s / 2, y + s / 2 + s * 0.03, font(s * 0.58, true), mixHex(PAL.ink, '#ffe08a', k), top - 0.1);
+}
+// #Game #Draw | uses: GLOW_MS | used by: drawBoxes
+function tileHeat(t, now) { return t.glowAt == null ? 0 : 1 - (now - t.glowAt) / GLOW_MS; }
+// #Game | uses: settings.orderLock, game.boxes | used by: drawBoxes, onUp, autoPlace
+// Order lock: only the first unfinished word (left to right, top to bottom) is open. -1 = all open.
+function openBox() {
+  if (!settings.orderLock) return -1;
+  return game.boxes.findIndex(bx => !bx.done);
+}
+// #Game | uses: settings.fadeTray, game.boardAt, gameNow, FADE_TRAY_MS | used by: drawTray, frame
+function trayBlank() { return settings.fadeTray && !!game.perf && gameNow() - game.boardAt >= FADE_TRAY_MS; }
+// #Draw #Game | uses: game.boxes, game.tiles, lay, bevelRect, brass, PAL, drawTile, tileHeat, openBox, game.betPhase, betLight, gray, mrStyle, rrPath, drag.target, dropGlowLevel | used by: drawScene
+function drawBoxes(T) {
+  const now = performance.now(), open = openBox();
+  game.boxes.forEach((bx, b) => {
+    if (bx.gone) return;
+    const r = lay.boxRects[b];
+    const a = bx.done ? Math.max(0, bx.fade) : 1;
+    for (const k of ['col', 'hgt', 'mr']) T[k].globalAlpha = a;
+    bevelRect(T, r.x, r.y, r.w, r.h, 10, 7, 0.5, 0.7, brass(T, r.y, r.y + r.h), 1, 0.3);
+    lay.cells[b].forEach((c, i) => {
+      bevelRect(T, c.x, c.y, c.s, c.s, 5, 5, 0.7, 0.32, PAL.glass, 0, 0.08);
+      const id = bx.cells[i];
+      if (drag && drag.target && drag.target.b === b && drag.target.i === i) {   // drop slot lights up from inside
+        const a = dropGlowLevel();
+        for (const k of ['col', 'mr']) {
+          const x = T[k]; x.globalAlpha = a; rrPath(x, c.x + 4, c.y + 4, c.s - 8, c.s - 8, 4);
+          x.fillStyle = k === 'col' ? '#ffcf70' : mrStyle(0, 0.25, 0.95); x.fill(); x.globalAlpha = 1;
+        }
+      }
+      if (id != null) drawTile(T, c.x + 3, c.y + 3, c.s - 6, game.tiles[id].ch, 0, tileHeat(game.tiles[id], now));
+    });
+    for (const k of ['col', 'hgt', 'mr']) T[k].globalAlpha = 1;
+    if (open >= 0 && b !== open && !bx.done) { T.col.fillStyle = 'rgba(0,0,0,0.5)'; T.col.fillRect(r.x, r.y, r.w, r.h); }   // not open yet
+    if (game.betPhase && !bx.done) {        // #Bet light (betting phase only): brass ring, dark when off, glowing red when bet
+      const L = betLight(b);
+      for (const [rad, k] of [[11, 'ring'], [7.5, 'bulb']]) for (const c of ['col', 'hgt', 'mr']) {
+        const x = T[c]; x.beginPath(); x.arc(L.x, L.y, rad, 0, Math.PI * 2);
+        x.fillStyle = c === 'col' ? (k === 'ring' ? '#c9a14a' : bx.bet ? '#ff3a1a' : '#16141a')
+          : c === 'hgt' ? gray(k === 'ring' ? 0.66 : 0.7) : (k === 'ring' ? mrStyle(1, 0.3) : mrStyle(0, 0.2, bx.bet ? 0.9 : 0));
+        x.fill();
+      }
+    }
+  });
+}
+// #Draw #Game | uses: game.tiles, lay.slots, drawTile, trayBlank | used by: drawScene
+function drawTray(T) {
+  const blank = trayBlank();                 // Fading tray: letters hidden until picked up
+  for (const t of game.tiles) {
+    if (t.where.type !== 'tray') continue;
+    const s = lay.slots[t.home];
+    drawTile(T, s.x, s.y, s.s, blank ? '' : t.ch, 0);
+  }
+}
+// #Game #Draw | uses: HINT_LIT_MS, HINT_FADE_MS | used by: drawHint
+// How lit a box's hint is right now: 1 for 20 s after hover, then down to 0 over 10 s.
+function hintLevel(bx, now) {
+  if (bx.hintAt == null) return 0;
+  const t = now - bx.hintAt;
+  if (t < HINT_LIT_MS) return 1;
+  return Math.max(0, 1 - (t - HINT_LIT_MS) / HINT_FADE_MS);
+}
+// #Draw | uses: settings.hints, game.boxes (hintIdx), hintLevel, lay.cells, textAll | used by: drawScene
+// Hint: hovering a word lights one random cell's letter as a steady ivory ghost (only while that cell is empty).
+function drawHint(T) {
+  if (!settings.hints || game.betPhase || game.over) return;   // no hints during the betting phase
+  const now = performance.now();
+  game.boxes.forEach((bx, b) => {
+    if (bx.done || bx.cells[bx.hintIdx] != null) return;
+    const lvl = hintLevel(bx, now);
+    if (lvl <= 0) return;
+    const c = lay.cells[b][bx.hintIdx];
+    T.col.globalAlpha = 0.55 * Math.pow(lvl, 1 / 2.2);   // shader darkens faint colour (2.2 curve); this keeps the fade even to the end
+    textAll(T, bx.word[bx.hintIdx].toUpperCase(), c.x + c.s / 2, c.y + c.s / 2 + c.s * 0.04,
+      font(c.s * 0.58, true), PAL.cream, null);
+  });
+  T.col.globalAlpha = 1;
+}
+// #Draw #Input | uses: drag, game.tiles, drawTile, heldLevel | used by: drawScene
+function drawDrag(T) {
+  if (!drag) return;
+  drawTile(T, drag.x, drag.y, drag.s, game.tiles[drag.id].ch, 0.15, 0, heldLevel());   // held letter glows
+}
+// #Input #Render | uses: drag.target, drag.targetAt, DROP_GLOW_MS, lay.cells, W, H | used by: drawBoxes, present (shader uFlare)
+// Safety signal only (right or wrong doesn't matter): how lit the drop slot is (0..1), fading in quickly.
+function dropGlowLevel() {
+  if (!drag || !drag.target) return 0;
+  return Math.min(1, (performance.now() - drag.targetAt) / DROP_GLOW_MS);
+}
+// #Render #Input | uses: drag.at, DROP_GLOW_MS | used by: present (shader uHeld), drawDrag
+// The held letter is a light: how bright (0..1), fading in quickly after pickup.
+function heldLevel() { return drag ? Math.min(1, (performance.now() - drag.at) / DROP_GLOW_MS) : 0; }
+// #Render | uses: dropGlowLevel, drag.target, lay.cells, W, H | used by: present
+function flareState() {
+  const a = dropGlowLevel();
+  if (!a) return [0, 0, 0];
+  const c = lay.cells[drag.target.b][drag.target.i];
+  return [(c.x + c.s / 2) / W, (c.y + c.s / 2) / H, a];
+}
+// #Draw #Perf | uses: store, game.perf | used by: drawRatio, drawOver, perfLines
+// All-time hits and misses (saved ones plus the game in progress).
+function ratioText() {
+  const live = game.perf && !game.perf.committed ? game.perf : { hits: 0, misses: 0 };
+  const h = store.hits + live.hits, m = store.misses + live.misses, n = h + m;
+  return `Hits ${h}   \u00b7   Misses ${m}   \u00b7   ${n ? Math.round(h / n * 100) + '%' : '\u2013%'}`;
+}
+// #Draw #Game #Bet | uses: RATIO, CHIPS, game.chips, chipsFlashAt, CHIP_FLASH_MS, drawFrame, textAll, ratioText | used by: drawScene
+// Ratio window: bottom-left of the cabinet during play.
+function drawRatio(T) {
+  drawFrame(T, RATIO.x, RATIO.y, RATIO.w, RATIO.h);
+  textAll(T, ratioText(), RATIO.x + RATIO.w / 2, RATIO.y + 30, font(RATIO.w < 500 ? 18 : 22, true), PAL.cream, null, 'center', 1);
+  {                                      // #Bet chips window (every game)
+    drawFrame(T, CHIPS.x, CHIPS.y, CHIPS.w, CHIPS.h);
+    const flash = performance.now() - chipsFlashAt < CHIP_FLASH_MS;   // #Chips: a chip just landed
+    textAll(T, `CHIPS ${game.chips}`, CHIPS.x + CHIPS.w / 2, CHIPS.y + 30, font(flash ? 26 : 22, true), game.chips < 0 ? PAL.bad : flash ? '#fff4d0' : PAL.brassText, null, 'center', 2);
+  }
+}
+// #Game | uses: settings, game.perf, game.boxes, gameNow | used by: statusText, frame
+// Seconds left on the most urgent word clock, or null if no word has started.
+function wordClockLeft() {
+  let min = null;
+  for (const bx of game.boxes) {
+    if (bx.done || bx.firstAt == null) continue;
+    const left = settings.wordClock * 1000 - (gameNow() - bx.firstAt);
+    if (min == null || left < min) min = left;
+  }
+  return min;
+}
+// #Draw #Game | uses: settings, game.perf, game.betMsg, wordClockLeft | used by: drawStatus
+function statusText() {
+  const p = game.perf, parts = [];
+  if (settings.missLimit) parts.push(`Misses left ${Math.max(0, settings.missLimit - p.misses)}`);
+  if (settings.rateFloor) {
+    const n = p.hits + p.misses;
+    parts.push(n ? `Hit rate ${Math.round(p.hits / n * 100)}% (floor ${settings.rateFloor}%)` : `Floor ${settings.rateFloor}%`);
+  }
+  if (settings.wordClock) { const l = wordClockLeft(); parts.push(l == null ? `Word clock ${settings.wordClock} s` : `Word clock ${Math.max(0, Math.ceil(l / 1000))} s`); }
+  if (game.betMsg) parts.unshift(game.betMsg);   // #Bet: last settle / buy / bet message
+  return parts.join('   \u00b7   ');
+}
+// #Draw #Game | uses: STATUS, drawFrame, textAll, statusText | used by: drawScene
+// Restrictor status window: bottom-centre during play, only when a restrictor is on.
+function drawStatus(T) {
+  const t = statusText();
+  if (!t) return;
+  drawFrame(T, STATUS.x, STATUS.y, STATUS.w, STATUS.h);
+  textAll(T, t, STATUS.x + STATUS.w / 2, STATUS.y + 30, font(STATUS.w < 500 ? 16 : 20, true), PAL.amber, null, 'center', 1);
+}
+// #Game | uses: settings | used by: drawOver
+function failText(reason) {
+  return { time: "Time's up!", misses: 'Out of misses', rate: `Hit rate fell below ${settings.rateFloor}%`, wordclock: 'Word clock ran out' }[reason] || 'Game over';
+}
+// #Game | uses: settings, game.perf, endGame | used by: onUp
+// Miss limit and hit rate floor are checked after every drop.
+function checkRestrictors() {
+  if (game.over) return;
+  const p = game.perf, n = p.hits + p.misses;
+  if (settings.missLimit && p.misses > settings.missLimit) { endGame('misses'); return; }
+  if (settings.rateFloor && n >= 10 && p.hits / n * 100 < settings.rateFloor) endGame('rate');
+}
+// #Draw #Game | uses: game.over, failText, drawFrame, textAll, ratioText, drawButton, ui.buttons | used by: drawScene
+function drawOver(T) {
+  T.col.fillStyle = 'rgba(0,0,0,0.6)'; T.col.fillRect(0, 0, W, H);
+  drawFrame(T, 560, 280, 800, 460);
+  textAll(T, failText(game.over.reason).toUpperCase(), W / 2, 360, font(46, true), PAL.brassText, null, 'center', 4);
+  textAll(T, `Score: ${game.score}`, W / 2, 450, font(44, true), PAL.cream, null);
+  textAll(T, `Words spelled: ${game.spelled}`, W / 2, 505, font(30), PAL.soft, null);
+  textAll(T, ratioText(), W / 2, 553, font(26), PAL.soft, null);
+  for (const b of ui.buttons) drawButton(T, b);
+}
+// #Draw | uses: SC, drawBulbs, drawMarquee, drawSetup, drawBoxes, drawTray, drawRatio, drawStatus, drawButton, drawHint, drawDrag, drawChips, drawPerf, drawOver | used by: render
+function drawScene(T) {
+  for (const k of ['col', 'hgt', 'mr']) T[k].drawImage(SC[k + 'C'], 0, 0);
+  drawBulbs(T);
+  drawMarquee(T);
+  if (game.screen === 'setup') { drawSetup(T); return; }
+  drawBoxes(T);
+  drawTray(T);
+  drawRatio(T);
+  drawStatus(T);
+  if (!game.over && !game.perfOpen) for (const b of ui.buttons) drawButton(T, b);
+  drawHint(T);
+  drawDrag(T);
+  drawChips(T);
+  if (game.perfOpen) drawPerf(T);
+  if (game.over) drawOver(T);
+}
+
+// --------------------------------------------------------------- #Layout
+// #Layout #Setup | uses: settings (level, boxes, timed, time, hints, freeLetter, betting, sound, volume, missLimit, rateFloor, wordClock, fadeTray, orderLock), rulesPage, RULES, words, ui, startGame, picker | used by: startup, setup actions, toMenu, importText
+function layoutSetup() {
+  const B = [];
+  if (rulesPage >= 0) {                  // #Rules panel open: only its own buttons
+    B.push({ x: 600, y: 850, w: 220, h: 64, label: 'Back', dis: rulesPage === 0, act: () => { rulesPage--; layoutSetup(); markAll(); } });
+    B.push({ x: 850, y: 850, w: 220, h: 64, label: 'Next', dis: rulesPage === RULES.length - 1, act: () => { rulesPage++; layoutSetup(); markAll(); } });
+    B.push({ x: 1100, y: 850, w: 220, h: 64, label: 'Close', sel: true, act: () => { rulesPage = -1; layoutSetup(); markAll(); } });
+    ui.buttons = B; return;
+  }
+  const Y = k => 166 + 70 * k, H = 58;                              // rows 70 apart, buttons 58 tall
+  const onOff = (key, y, x0, w) => {
+    B.push({ x: x0, y, w, h: H, label: 'On', sel: settings[key], act: () => { settings[key] = true; layoutSetup(); markAll(); } });
+    B.push({ x: x0 + w + 15, y, w, h: H, label: 'Off', sel: !settings[key], act: () => { settings[key] = false; layoutSetup(); markAll(); } }); };
+  LEVELS.forEach((L, i) => B.push({ x: 620 + i * 195, y: Y(0), w: 180, h: H, label: LEVEL_NAME[L], sel: settings.level === L,
+    act: () => { settings.level = L; layoutSetup(); markAll(); } }));
+  B.push({ x: 620, y: Y(1), w: 70, h: H, label: '\u2212', act: () => { settings.boxes = Math.max(1, settings.boxes - 1); layoutSetup(); markAll(); } });
+  B.push({ x: 705, y: Y(1), w: 170, h: H, label: String(settings.boxes), kind: 'val' });
+  B.push({ x: 890, y: Y(1), w: 70, h: H, label: '+', act: () => { settings.boxes = Math.min(12, settings.boxes + 1); layoutSetup(); markAll(); } });
+  onOff('timed', Y(2), 620, 200);
+  const t = settings.time, off = !settings.timed;
+  B.push({ x: 620, y: Y(3), w: 70, h: H, label: '\u2212', dis: off, act: () => { settings.time = Math.max(30, settings.time - 30); layoutSetup(); markAll(); } });
+  B.push({ x: 705, y: Y(3), w: 170, h: H, label: `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, kind: 'val', dis: off });
+  B.push({ x: 890, y: Y(3), w: 70, h: H, label: '+', dis: off, act: () => { settings.time = Math.min(600, settings.time + 30); layoutSetup(); markAll(); } });
+  onOff('hints', Y(4), 620, 200);
+  onOff('freeLetter', Y(5), 620, 200);
+  onOff('betting', Y(6), 620, 200);
+  // restrictors: each its own control; stepping below the lowest value turns it Off
+  const step = (key, lo, hi, d, y, fmt) => { B.push({ x: 1545, y, w: 60, h: H, label: '\u2212',
+      act: () => { const v = settings[key]; settings[key] = v === 0 ? 0 : (v - d < lo ? 0 : v - d); layoutSetup(); markAll(); } });
+    B.push({ x: 1615, y, w: 145, h: H, label: settings[key] ? fmt(settings[key]) : 'Off', kind: 'val', dis: !settings[key] });
+    B.push({ x: 1770, y, w: 60, h: H, label: '+',
+      act: () => { const v = settings[key]; settings[key] = v === 0 ? lo : Math.min(hi, v + d); layoutSetup(); markAll(); } }); };
+  step('missLimit', 1, 20, 1, Y(0), v => String(v));
+  step('rateFloor', 50, 95, 5, Y(1), v => v + '%');
+  step('wordClock', 10, 60, 5, Y(2), v => v + ' s');
+  onOff('fadeTray', Y(3), 1545, 135);
+  onOff('orderLock', Y(4), 1545, 135);
+  B.push({ x: 1255, y: Y(6), w: 300, h: H, label: 'Load word list', act: () => { picker.value = ''; picker.click(); } });
+  B.push({ x: 1570, y: Y(6), w: 260, h: H, label: 'Start', sel: true, dis: words[settings.level].length === 0, act: startGame });
+  const sy = TRAY.y + TRAY.h - 76;          // #Sound controls, next to RULES in the bottom window
+  B.push({ x: 1000, y: sy, w: 110, h: 56, label: 'On', sel: settings.sound, act: () => { settings.sound = true; setVolume(); layoutSetup(); markAll(); } });
+  B.push({ x: 1120, y: sy, w: 110, h: 56, label: 'Off', sel: !settings.sound, act: () => { settings.sound = false; setVolume(); layoutSetup(); markAll(); } });
+  B.push({ x: 1260, y: sy, w: 56, h: 56, label: '\u2212', dis: !settings.sound, act: () => { settings.volume = Math.max(1, settings.volume - 1); setVolume(); layoutSetup(); markAll(); } });
+  B.push({ x: 1322, y: sy, w: 100, h: 56, label: 'Vol ' + settings.volume, kind: 'val', dis: !settings.sound });
+  B.push({ x: 1428, y: sy, w: 56, h: 56, label: '+', dis: !settings.sound, act: () => { settings.volume = Math.min(5, settings.volume + 1); setVolume(); layoutSetup(); markAll(); } });
+  B.push({ x: TRAY.x + TRAY.w - 250, y: TRAY.y + TRAY.h - 76, w: 220, h: 56, label: 'Rules', act: () => { rulesPage = 0; layoutSetup(); markAll(); } });
+  ui.buttons = B;
+}
+// #Layout #Game #Perf #Bet | uses: settings, game.perfOpen, game.chips, game.betPhase, RATIO, STATUS, BUY_COST, buyLetter, endBetPhase, endGame, openPerf, closePerf | used by: startGame, frame (new board), openPerf, closePerf, onUp, toggleBet, buyLetter, endBetPhase
+function layoutPlay() {
+  if (game.perfOpen) { ui.buttons = [{ x: 810, y: 850, w: 300, h: 70, label: 'Close', sel: true, act: closePerf }]; return; }
+  // every game: Hits/Misses, status, CHIPS, BUY LETTER; Betting adds the BETTING switch (lit during the phase, dim after the reveal)
+  Object.assign(RATIO, { x: 80, w: 400 }); Object.assign(STATUS, { x: 495, w: 430 });
+  const B = [{ x: 1155, y: 982, w: 190, h: 50, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter }];
+  if (settings.betting) B.push({ x: 1355, y: 982, w: 160, h: 50, label: 'Betting', sel: game.betPhase, dis: !game.betPhase, act: endBetPhase });
+  B.push({ x: 1525, y: 982, w: 130, h: 50, label: 'PERF', act: openPerf });
+  if (!settings.timed) B.push({ x: 1665, y: 982, w: 175, h: 50, label: 'End Game', act: () => endGame('button') });
+  ui.buttons = B;
+}
+// #Layout #Game | uses: startGame, toMenu | used by: endGame
+function layoutOver() {
+  ui.buttons = [
+    { x: 640, y: 600, w: 300, h: 90, label: 'Play Again', sel: true, act: startGame },
+    { x: 980, y: 600, w: 300, h: 90, label: 'Menu', act: toMenu }];
+}
+// #Layout #Game | uses: game.boxes, game.tiles, BOX_AREA, TRAY | used by: dealBoard
+// Boxes: 4 per row, each a row of cells sized to its word. Tray: slots fill left to right, then wrap.
+function layoutBoard() {
+  const N = game.boxes.length, rows = Math.ceil(N / 4), gap = 24, rowGap = 18, pad = 14, cg = 4;
+  const slotW = (BOX_AREA.w - 3 * gap) / 4;
+  const rowH = Math.min(150, (BOX_AREA.h - (rows - 1) * rowGap) / rows);
+  const maxL = Math.max(...game.boxes.map(b => b.word.length));
+  const cell = Math.floor(Math.min(64, (slotW - 2 * pad - (maxL - 1) * cg) / maxL, rowH - 2 * pad));
+  const top = BOX_AREA.y + (BOX_AREA.h - (rows * rowH + (rows - 1) * rowGap)) / 2;
+  lay = { boxRects: [], cells: [], cell, slots: [] };
+  game.boxes.forEach((bx, b) => {
+    const r = Math.floor(b / 4), c = b % 4, cols = Math.min(4, N - r * 4);
+    const L = bx.word.length;
+    const bw = L * cell + (L - 1) * cg + 2 * pad, bh = cell + 2 * pad;
+    const sx = BOX_AREA.x + (BOX_AREA.w - cols * slotW - (cols - 1) * gap) / 2 + c * (slotW + gap);
+    const x = Math.round(sx + (slotW - bw) / 2), y = Math.round(top + r * (rowH + rowGap) + (rowH - bh) / 2);
+    lay.boxRects.push({ x, y, w: bw, h: bh });
+    lay.cells.push(Array.from({ length: L }, (_, i) => ({ x: x + pad + i * (cell + cg), y: y + pad, s: cell })));
+  });
+  const n = game.tiles.length, tx = TRAY.x + 24, ty = TRAY.y + 24, tw = TRAY.w - 48, th = TRAY.h - 48, g = 8;
+  let s = 80, cols = 1;
+  for (; s >= 24; s--) { cols = Math.floor((tw + g) / (s + g)); if (Math.ceil(n / cols) * (s + g) - g <= th) break; }
+  for (let k = 0; k < n; k++) lay.slots.push({ x: tx + (k % cols) * (s + g), y: ty + Math.floor(k / cols) * (s + g), s });
+}
+// #Layout #Game | uses: lay | used by: frame (fade redraw)
+function boxDirtyRect(b) { const r = lay.boxRects[b]; return { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 }; }
+// #Layout #Input | uses: lay, drag | used by: hitTile, onDown, frame (glow redraw)
+function tileRect(t) {
+  if (t.where.type === 'tray') { const s = lay.slots[t.home]; return { x: s.x, y: s.y, w: s.s, h: s.s }; }
+  if (t.where.type === 'cell') { const c = lay.cells[t.where.b][t.where.i]; return { x: c.x + 3, y: c.y + 3, w: c.s - 6, h: c.s - 6 }; }
+  if (t.where.type === 'drag' && drag) return { x: drag.x, y: drag.y, w: drag.s, h: drag.s };
+  return null;
+}
+
+// --------------------------------------------------------------- #Input
+// #Input #Lens | uses: lens, stage/flat, W, H | used by: pointer handlers
+// Pointer goes through the same lens the shader uses, so a grab lands where the eye sees it.
+function toLogical(e) {
+  const cv = mode === 'gl' ? stage : flat;
+  const rc = cv.getBoundingClientRect();
+  const u = (e.clientX - rc.left) / rc.width, v = (e.clientY - rc.top) / rc.height;
+  const [su, sv] = mode === 'gl' ? lens(u, v) : [u, v];
+  return { x: su * W, y: sv * H, ok: su >= 0 && su <= 1 && sv >= 0 && sv <= 1 };
+}
+// #Input | uses: nothing | used by: hit tests
+function inRect(p, r) { return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; }
+// #Input | uses: ui.buttons, inRect | used by: click handler, cursor
+function hitButton(p) { return ui.buttons.find(b => b.act && !b.dis && inRect(p, b)) || null; }
+// #Input | uses: game.boxes, lay.cells, inRect | used by: (none now; drops use dropTarget)
+function hitCell(p) {
+  for (let b = 0; b < game.boxes.length; b++) {
+    if (game.boxes[b].done) continue;
+    const cs = lay.cells[b];
+    for (let i = 0; i < cs.length; i++) if (inRect(p, { x: cs[i].x, y: cs[i].y, w: cs[i].s, h: cs[i].s })) return { b, i };
+  }
+  return null;
+}
+// #Input | uses: drag, game.boxes, lay.cells, openBox | used by: onDown, onMove, onUp
+// Where the dragged letter will land: the box under the MIDDLE of the letter (not the pointer), snapping to the
+// nearest box within 3/4 of a box. Only boxes that can take it count: empty, or in a bet word; open under Order lock.
+function dropTarget() {
+  if (!drag) return null;
+  const mx = drag.x + drag.s / 2, my = drag.y + drag.s / 2, open = openBox();
+  let best = null, bd = Infinity;
+  game.boxes.forEach((bx, b) => {
+    if (bx.done || (open >= 0 && b !== open)) return;
+    lay.cells[b].forEach((c, i) => {
+      if (bx.cells[i] != null && !bx.bet) return;
+      const d = Math.hypot(mx - (c.x + c.s / 2), my - (c.y + c.s / 2));
+      if (d <= c.s * 0.75 && d < bd) { bd = d; best = { b, i }; }
+    });
+  });
+  return best;
+}
+// #Input | uses: lay.cells, drag | used by: onDown, onMove, frame (area around the glowing drop slot)
+// Big enough to sit outside the dragged letter even when the tray letter is larger than the box.
+function cellGlowRect(t) {
+  const c = lay.cells[t.b][t.i], m = Math.max(8, (drag ? (drag.s - c.s) / 2 : 0) + 10);
+  return { x: c.x - m, y: c.y - m, w: c.s + 2 * m, h: c.s + 2 * m };
+}
+// #Input | uses: game.boxes, lay.boxRects, inRect | used by: onMove (hint hover)
+function hitBox(p) {
+  for (let b = 0; b < game.boxes.length; b++) if (!game.boxes[b].done && inRect(p, lay.boxRects[b])) return b;
+  return -1;
+}
+// #Input | uses: game.tiles, game.boxes (bet), tileRect, inRect | used by: onDown, onMove (cursor)
+// Letters in the tray can be picked up; so can letters sitting in a #Bet word (not judged until Settle).
+// Every other letter in a cell is locked in.
+function hitTile(p) {
+  for (const t of game.tiles) {
+    const inBet = t.where.type === 'cell' && game.boxes[t.where.b].bet;
+    if (t.where.type !== 'tray' && !inBet) continue;
+    if (inRect(p, tileRect(t))) return t;
+  }
+  return null;
+}
+// #Input | uses: toLogical, hitTile, tileRect, game, ensureAudio, dropTarget, cellGlowRect, markDirty | used by: stage/flat pointerdown
+function onDown(e) {
+  if (game.screen !== 'play' || game.over || game.perfOpen || drag) return;
+  const p = toLogical(e);
+  if (!p.ok) return;
+  const t = hitTile(p);
+  if (!t) return;
+  ensureAudio();
+  const r = tileRect(t);
+  if (t.where.type === 'cell') game.boxes[t.where.b].cells[t.where.i] = null;   // lifted out of a bet word
+  drag = { id: t.id, offx: p.x - r.x, offy: p.y - r.y, x: r.x, y: r.y, s: r.w, target: null,
+    ax: p.x, ay: p.y, stillAt: performance.now(), grow: 0, at: performance.now() };
+  t.where = { type: 'drag' };
+  drag.target = dropTarget(); drag.targetAt = performance.now();
+  if (drag.target) markDirty(cellGlowRect(drag.target));
+  e.target.setPointerCapture(e.pointerId);
+  markDirty(r);
+}
+// #Input | uses: toLogical, drag, dropTarget, cellGlowRect, hitButton, hitTile, hitBox, settings.hints, HINT_LIT_MS, HINT_FADE_MS, markDirty | used by: pointermove
+function onMove(e) {
+  const p = toLogical(e);
+  if (drag) {
+    markDirty({ x: drag.x, y: drag.y, w: drag.s, h: drag.s });
+    drag.x = p.x - drag.offx; drag.y = p.y - drag.offy;
+    if (Math.hypot(p.x - drag.ax, p.y - drag.ay) > 4) { drag.ax = p.x; drag.ay = p.y; drag.stillAt = performance.now(); }   // flare grows once still
+    markDirty({ x: drag.x, y: drag.y, w: drag.s, h: drag.s });
+    const nt = dropTarget(), ot = drag.target;               // glowing target box follows the letter's middle
+    if ((nt && (!ot || nt.b !== ot.b || nt.i !== ot.i)) || (!nt && ot)) {
+      if (ot) markDirty(cellGlowRect(ot));
+      drag.target = nt; drag.targetAt = performance.now();
+      if (nt) markDirty(cellGlowRect(nt));
+    }
+  }
+  if (settings.hints && !game.betPhase && game.screen === 'play' && !game.over && !game.perfOpen && p.ok) {   // hovering a word fires its hint (not during the betting phase)
+    const b = hitBox(p);
+    if (b >= 0) {
+      const bx = game.boxes[b], now = performance.now();
+      if (bx.hintAt == null || now - bx.hintAt >= HINT_LIT_MS + HINT_FADE_MS) {   // not restarted while lit or fading
+        bx.hintAt = now;
+        const c = lay.cells[b][bx.hintIdx]; markDirty({ x: c.x, y: c.y, w: c.s, h: c.s });
+      }
+    }
+  }
+  const cv = mode === 'gl' ? stage : flat;
+  cv.style.cursor = drag ? 'grabbing' : (p.ok && (hitButton(p) || (game.screen === 'play' && !game.over && hitTile(p)))) ? 'pointer' : 'default';
+}
+// #Input #Game | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, spawnChips, sfx, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
+// Drop rules: right letter on an empty cell = locks in for good and glows red hot (glowAt);
+// wrong letter, a filled cell, or anywhere else = straight back to its home spot in the tray.
+// #Bet word: any letter stays where dropped (a filled bet cell sends its old letter back to the tray).
+function onUp(e) {
+  if (!drag) return;
+  const p = toLogical(e);
+  const t = game.tiles[drag.id];
+  const c0 = e.type === 'pointerup' ? dropTarget() : null;   // lands where the letter's middle is (the glowing box)
+  const open = openBox();
+  const c = (c0 && open >= 0 && c0.b !== open) ? null : c0;   // Order lock: a word not open yet takes nothing, no miss
+  const box = c ? game.boxes[c.b] : null;
+  if (c && box.bet) {                    // #Bet word: the letter stays where it is dropped, not judged until Settle
+    const old = box.cells[c.i];
+    if (old != null) game.tiles[old].where = { type: 'tray' };
+    box.cells[c.i] = t.id;
+    t.where = { type: 'cell', b: c.b, i: c.i };
+    if (box.firstAt == null) box.firstAt = gameNow();
+    sfx('place');
+  } else if (c && box.cells[c.i] == null && box.word[c.i] === t.ch) {
+    box.cells[c.i] = t.id;
+    t.where = { type: 'cell', b: c.b, i: c.i };
+    t.glowAt = performance.now();
+    startShow('letter');
+    const pf = game.perf;
+    pf.hits++; pf.streak++; pf.streakBest = Math.max(pf.streakBest, pf.streak);
+    sfx('ding', { step: pf.streak - 1 });
+    if (box.firstAt == null) box.firstAt = gameNow();   // a word's time runs from its first locked letter
+    game.chips++;                                       // #Bet: every right letter earns a chip (every game)
+    { const cc = lay.cells[c.b][c.i]; spawnChips('in', 1, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: one flies to CHIPS
+  } else {
+    if (c && box.cells[c.i] == null) { game.perf.misses++; game.perf.streak = 0; sfx('thunk'); }   // wrong letter on an empty cell = miss
+    t.where = { type: 'tray' };
+  }
+  drag = null;
+  eatClick = true; setTimeout(() => { eatClick = false; }, 0);
+  if (c) checkBox(c.b);
+  checkRestrictors();
+  if (!game.over && !game.perfOpen) layoutPlay();   // BUY LETTER availability
+  markAll();
+}
+// #Input #Bet | uses: toLogical, hitButton, eatClick, game.betPhase, betLight, toggleBet, ensureAudio, sfx | used by: click
+function onClick(e) {
+  if (eatClick) { eatClick = false; return; }   // the click that ends a drag is not a button press
+  const p = toLogical(e);
+  if (!p.ok) return;
+  const b = hitButton(p);
+  if (b) { ensureAudio(); sfx(b.label === 'Start' || b.label === 'Play Again' ? 'start' : 'click'); b.act(); return; }
+  if (game.betPhase && game.screen === 'play' && !game.over && !game.perfOpen) {   // #Bet light click (betting phase only)
+    for (let i = 0; i < game.boxes.length; i++) {
+      const L = betLight(i);
+      if (!game.boxes[i].done && Math.hypot(p.x - L.x, p.y - L.y) <= 18) { ensureAudio(); sfx('click'); toggleBet(i); return; }
+    }
+  }
+}
+
+// --------------------------------------------------------------- #Game
+// #Game | uses: nothing | used by: dealBoard
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+// #Game | uses: words, settings, game, shuffle, layoutBoard, gameNow | used by: startGame, frame (board cleared)
+function dealBoard() {
+  const list = words[settings.level];
+  const n = Math.min(settings.boxes, list.length);
+  let pool = list.filter(w => !game.used.has(w));
+  if (pool.length < n) { game.used.clear(); pool = list.slice(); }
+  const chosen = shuffle(pool).slice(0, n);
+  chosen.forEach(w => game.used.add(w));
+  game.boxes = chosen.map(w => ({ word: w, cells: Array(w.length).fill(null), done: false, gone: false, fade: 1, fadeStart: 0,
+    hintIdx: Math.floor(Math.random() * w.length), hintAt: null, firstAt: null, bet: false }));
+  game.tiles = shuffle(chosen.join('').split('')).map((ch, k) => ({ id: k, ch, home: k, where: { type: 'tray' } }));
+  game.board++;
+  game.boardAt = game.perf ? gameNow() : 0; game.trayBlankShown = false;   // Fading tray counts from here
+  layoutBoard();
+  console.log(`[WordGame] Board ${game.board}: ${n} words, ${game.tiles.length} letters`);
+}
+// #Game | uses: words, settings, game, newPerf, dealBoard, layoutPlay, markAll | used by: Start button, Play Again
+function startGame() {
+  if (words[settings.level].length === 0) return;
+  Object.assign(game, { screen: 'play', score: 0, board: 0, spelled: 0, over: null, used: new Set(), shownSec: settings.time,
+    perf: newPerf(), perfOpen: false, chips: 0, betMsg: '', betPhase: settings.betting });   // #Bet: one-time opening phase
+  flyChips.length = 0;   // #Bet: chips start at 0 every game
+  game.endAt = settings.timed ? performance.now() + settings.time * 1000 : 0;
+  drag = null;
+  dealBoard();
+  layoutPlay();
+  markAll();
+}
+// #Game #Perf | uses: game, MULT, settings (freeLetter), gameNow, store.len, startShow, sfx, quietWordSfx, autoPlace | used by: onUp, autoPlace
+function checkBox(b) {
+  const bx = game.boxes[b];
+  if (bx.done || bx.bet || bx.cells.some(id => id == null)) return;   // bet words are decided by Settle
+  if (bx.cells.map(id => game.tiles[id].ch).join('') !== bx.word) return;
+  bx.done = true; bx.fadeStart = performance.now();
+  game.score += bx.word.length * 10 * MULT[settings.level];
+  game.spelled++;
+  startShow('word');
+  if (!quietWordSfx) sfx('word');
+  if (bx.firstAt != null) {               // word time only counts if a player letter started it
+    const L = bx.word.length, ms = gameNow() - bx.firstAt, past = store.len[L];
+    game.perf.words.push({ len: L, ms });
+    if (past && past.n && ms < past.total / past.n) game.perf.faster++;
+  }
+  if (settings.freeLetter) autoPlace();   // Free letter switched off on the setup screen = nothing placed
+}
+// #Game | uses: game.boxes, game.tiles, openBox, checkBox | used by: checkBox (word solved)
+// Free letter: one random empty cell in another unsolved word gets its correct letter from the tray,
+// locked in and glowing like a player placement. Not a hit, no streak, no word clock. Can chain if it finishes a word.
+function autoPlace() {
+  const open = openBox(), spots = [];
+  game.boxes.forEach((bx, b) => {
+    if (bx.done || bx.bet || (open >= 0 && b !== open)) return;   // never into a bet word
+    bx.cells.forEach((id, i) => {
+      if (id != null) return;
+      const t = game.tiles.find(t => t.where.type === 'tray' && t.ch === bx.word[i]);
+      if (t) spots.push({ b, i, t });
+    });
+  });
+  if (!spots.length) return;
+  const { b, i, t } = spots[Math.floor(Math.random() * spots.length)];
+  game.boxes[b].cells[i] = t.id;
+  t.where = { type: 'cell', b, i };
+  t.glowAt = performance.now();
+  console.log(`[WordGame] Free letter: "${t.ch}" placed in word ${b + 1}, cell ${i + 1}`);
+  checkBox(b);
+}
+// #Game #Perf | uses: game, drag, commitPerf, layoutOver, markAll | used by: End Game button, frame (timer)
+function endGame(reason) {
+  if (drag) { game.tiles[drag.id].where = { type: 'tray' }; drag = null; }
+  commitPerf();
+  game.over = { reason };
+  layoutOver();
+  console.log(`[WordGame] Game over (${reason}). Score ${game.score}, words ${game.spelled}`);
+  markAll();
+}
+// #Game #Setup | uses: game, layoutSetup, markAll | used by: Menu button
+function toMenu() {
+  game.screen = 'setup'; game.over = null; game.boxes = []; game.tiles = []; game.perf = null; game.perfOpen = false;
+  flyChips.length = 0;
+  layoutSetup(); markAll();
+}
+// #Core #Game | uses: SHOW, showT, bulbStrips, flyChips, stepChips, drag, DROP_GLOW_MS, FLARE_*, needPresent, cellGlowRect, game, game.perfOpen, settings, wordClockLeft, STATUS, trayBlank, TRAY, lay.cells, boxes' hintIdx/hintAt, HINT_LIT_MS, HINT_FADE_MS, tiles' glowAt, GLOW_MS, tileRect, endGame, dealBoard, layoutPlay, markDirty, boxDirtyRect, render | used by: requestAnimationFrame
+function frame() {
+  const now = performance.now();
+  if (game.screen === 'play' && !game.over) {
+    if (settings.timed && !game.perfOpen) {   // clock stands still while PERF is open
+      const left = Math.max(0, game.endAt - now), sec = Math.ceil(left / 1000);
+      if (sec !== game.shownSec) { game.shownSec = sec; markDirty(MARQUEE); }
+      if (left <= 0) endGame('time');
+    }
+    if (!game.trayBlankShown && trayBlank()) { game.trayBlankShown = true; markDirty(TRAY); }   // Fading tray goes blank
+    if (settings.wordClock && !game.perfOpen && !game.over) {   // word clock: game time, so PERF pauses it
+      const l = wordClockLeft();
+      if (l != null) {
+        const sec = Math.max(0, Math.ceil(l / 1000));
+        if (sec !== game.clockSec) { game.clockSec = sec; markDirty(STATUS); }
+        if (l <= 0) endGame('wordclock');
+      }
+    }
+    let allGone = game.boxes.length > 0;
+    game.boxes.forEach((bx, b) => {
+      if (bx.done && !bx.gone) {
+        bx.fade = 1 - (now - bx.fadeStart) / FADE_MS;
+        if (bx.fade <= 0) {
+          bx.gone = true;
+          game.tiles.forEach(t => { if (t.where.type === 'cell' && t.where.b === b) t.where = { type: 'gone' }; });
+        }
+        markDirty(boxDirtyRect(b)); markDirty(MARQUEE);
+      }
+      if (!bx.gone) allGone = false;
+      if (bx.hintAt != null) {             // hint: redraw only during its 10 s fade, plus once when it ends
+        const t = now - bx.hintAt, c = lay.cells[b][bx.hintIdx];
+        if (t >= HINT_LIT_MS + HINT_FADE_MS) { bx.hintAt = null; markDirty({ x: c.x, y: c.y, w: c.s, h: c.s }); }
+        else if (t >= HINT_LIT_MS) markDirty({ x: c.x, y: c.y, w: c.s, h: c.s });
+      }
+    });
+    for (const t of game.tiles) {          // locked-in letters cooling: redraw only those, then once more when cool
+      if (t.glowAt == null || t.where.type !== 'cell') continue;
+      if (now - t.glowAt >= GLOW_MS) t.glowAt = null;
+      markDirty(tileRect(t));
+    }
+    if (allGone && !game.over) { dealBoard(); layoutPlay(); markAll(); }
+  }
+  if (SHOW.kind) {                       // light show: redraw only the two bulb strips while it runs, then once to settle
+    if (showT(now) == null) SHOW.kind = null;
+    for (const r of bulbStrips()) markDirty(r);
+  }
+  if (flyChips.length || performance.now() - chipsFlashAt < CHIP_FLASH_MS + 50) stepChips(now);   // #Chips in flight
+  if (drag && drag.target && now - drag.targetAt < DROP_GLOW_MS + 40) markDirty(cellGlowRect(drag.target));   // drop slot fading in
+  if (drag) {                            // lens flare: grows after holding still 0.5 s (over 1.5 s), settles in 0.2 s on moving
+    const dt = Math.min(100, now - (frame.last || now)), still = drag.target && now - drag.stillAt > FLARE_STILL_MS;
+    drag.grow = still ? Math.min(1, drag.grow + dt / FLARE_GROW_MS) : Math.max(0, drag.grow - dt / FLARE_SETTLE_MS);
+    if (drag.grow > 0) needPresent = true;
+    if (now - drag.at < DROP_GLOW_MS + 40) markDirty({ x: drag.x - 4, y: drag.y - 4, w: drag.s + 8, h: drag.s + 8 });   // held glow fading in
+  }
+  frame.last = now;
+  render();
+  requestAnimationFrame(frame);
+}
+
+// --------------------------------------------------------------- #Sound (all made in code, no files)
+let actx = null, master = null, quietWordSfx = false;
+const sfxCount = {};                  // how many times each sound has played (debug handle WG.sfx)
+// #Sound | uses: settings.sound, settings.volume | used by: onDown, onClick (first click starts sound)
+// Browsers only allow sound after the player clicks, so the sound engine starts on the first click.
+function ensureAudio() {
+  try {
+    if (!actx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      actx = new AC(); master = actx.createGain(); master.connect(actx.destination);
+      console.log('[WordGame] Sound engine started');
+    }
+    if (actx.state === 'suspended') actx.resume();
+    setVolume();
+  } catch (err) { console.warn('[WordGame] Sound could not start:', err); actx = null; }
+}
+// #Sound | uses: actx, master, settings | used by: ensureAudio, sound setup buttons
+function setVolume() { if (master) master.gain.value = settings.sound ? (settings.volume / 5) * 0.6 : 0; }
+// #Sound | uses: actx | used by: sfx voices
+function tone(type, f0, f1, t0, dur, gain, out) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t0);
+  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+  g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(out || master); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+// #Sound | uses: actx | used by: sfx voices
+function noise(t0, dur, gain, ftype, freq, q) {
+  const n = Math.max(1, Math.floor(actx.sampleRate * dur)), buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+  src.buffer = buf; f.type = ftype; f.frequency.value = freq; f.Q.value = q || 1;
+  g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t0); src.stop(t0 + dur + 0.02);
+}
+// #Sound | uses: actx, tone, noise, settings.sound, sfxCount | used by: onClick, onUp, checkBox, endBetPhase, toggleBet, spawnChips, stepChips
+// name: click | start | ding (opt.step = streak) | thunk | place | clack (opt.low, opt.delay) | word | jackpot
+function sfx(name, opt) {
+  sfxCount[name] = (sfxCount[name] || 0) + 1;
+  if (!actx || !settings.sound) return;
+  const o = opt || {}, t = actx.currentTime + 0.005 + (o.delay || 0);
+  try {
+    switch (name) {
+      case 'click': tone('triangle', 520, 380, t, 0.06, 0.35); noise(t, 0.02, 0.25, 'bandpass', 2200, 2); break;
+      case 'start': sfx('click'); tone('triangle', 640, 470, t + 0.08, 0.07, 0.35); noise(t + 0.08, 0.02, 0.25, 'bandpass', 2400, 2); break;
+      case 'place': tone('triangle', 420, 330, t, 0.05, 0.2); break;
+      case 'ding': {
+        const f = 880 * Math.pow(2, Math.min(o.step || 0, 12) / 12);
+        for (const [m, g] of [[1, 0.35], [2.76, 0.12], [5.4, 0.05]]) tone('sine', f * m, f * m, t, 0.9 / m + 0.15, g);
+        noise(t, 0.25, 0.06, 'highpass', 5000, 0.7); break;
+      }
+      case 'thunk': tone('sine', 120, 65, t, 0.16, 0.6); noise(t, 0.06, 0.2, 'lowpass', 500, 1); break;
+      case 'clack': {
+        const p = (o.low ? 0.7 : 1) * (0.9 + Math.random() * 0.2);
+        noise(t, 0.03, 0.4, 'bandpass', 3200 * p, 6); noise(t + 0.018, 0.025, 0.25, 'bandpass', 2600 * p, 6);
+        tone('sine', 2100 * p, 1900 * p, t, 0.03, 0.08); break;
+      }
+      case 'word': [523.3, 659.3, 784, 1046.5].forEach((f, i) => tone('square', f, f, t + i * 0.07, 0.12, 0.08)); break;
+      case 'jackpot':
+        [523.3, 659.3, 784, 1046.5, 1318.5, 1568, 2093].forEach((f, i) => { tone('square', f, f, t + i * 0.06, 0.14, 0.08); tone('triangle', f / 2, f / 2, t + i * 0.06, 0.14, 0.1); });
+        for (let k = 0; k < 6; k++) sfx('clack', { delay: 0.45 + k * 0.05 }); break;
+    }
+  } catch (err) { console.warn('[WordGame] Sound failed to play:', name, err); }
+}
+
+// --------------------------------------------------------------- #Chips (flying 3D poker chips, for show only)
+const CHIP_R = 24, CHIP_MS = { in: 750, out: 650, drop: 900 }, CHIP_CAP = 12, CHIP_FLASH_MS = 320;
+const flyChips = [];                  // { kind: 'in' | 'out' | 'drop', x0, y0, x1, y1, start, drift }
+let chipsFlashAt = -1e9;
+// #Chips | uses: flyChips, CHIPS, CHIP_CAP, sfx | used by: onUp, endBetPhase, buyLetter
+// kind 'in' = from (x, y) into the CHIPS window; 'out' = from CHIPS to (x, y); 'drop' = out of CHIPS and off the bottom.
+function spawnChips(kind, n, x, y) {
+  const now = performance.now(), cx = CHIPS.x + CHIPS.w / 2, cy = CHIPS.y + CHIPS.h / 2;
+  for (let k = 0; k < Math.min(n, CHIP_CAP); k++) {
+    const c = { kind, start: now + k * 70, drift: (Math.random() - 0.5) * 260 };
+    if (kind === 'in') Object.assign(c, { x0: x, y0: y, x1: cx, y1: cy });
+    else if (kind === 'out') Object.assign(c, { x0: cx, y0: cy, x1: x, y1: y });
+    else Object.assign(c, { x0: cx, y0: cy, x1: cx, y1: cy });
+    flyChips.push(c);
+    if (kind !== 'in') sfx('clack', { low: kind === 'drop', delay: k * 0.07 });   // paying / losing: clack as each leaves
+  }
+}
+// #Chips | uses: CHIP_MS | used by: chipRect, drawChips, frame
+// Where a chip is now: position, spin angle, size and fade. t < 0 = not started, t >= 1 = finished.
+function chipState(c, now) {
+  const t = (now - c.start) / CHIP_MS[c.kind];
+  if (c.kind === 'drop') return { t, x: c.x0 + c.drift * t, y: c.y0 - 300 * t + 760 * t * t, ang: t * 6 * Math.PI, s: 1, a: Math.max(0, 1 - t) };
+  const e = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+  return { t, x: c.x0 + (c.x1 - c.x0) * e, y: c.y0 + (c.y1 - c.y0) * e - 190 * Math.sin(Math.PI * e), ang: e * 4 * Math.PI,
+    s: 1 + 0.35 * Math.sin(Math.PI * e), a: 1 };
+}
+// #Chips | uses: chipState, CHIP_R | used by: frame
+function chipRect(st) { const r = CHIP_R * st.s * 1.35 + 4; return { x: st.x - r, y: st.y - r, w: 2 * r, h: 2 * r }; }
+// #Chips #Draw | uses: gray, mrStyle | used by: drawChips
+// One poker chip spinning about its upright axis: red face, cream edge spots, brass centre, a visible edge when turned.
+function drawChip(T, x, y, R, ang, alpha) {
+  const sx = Math.cos(ang), a = Math.max(0.06, Math.abs(sx)), th = R * 0.28 * Math.sin(ang);
+  const paint = (k, col, h, m, r, path) => { const c = T[k]; c.beginPath(); path(c); c.fillStyle = k === 'col' ? col : k === 'hgt' ? gray(h) : mrStyle(m, r); c.fill(); };
+  for (const k of ['col', 'hgt', 'mr']) {
+    T[k].globalAlpha = alpha;
+    paint(k, '#5a0c10', 0.8, 0, 0.4, c => c.ellipse(x - th, y, R * a, R, 0, 0, Math.PI * 2));          // back face / edge
+    paint(k, '#6e1015', 0.82, 0, 0.4, c => c.rect(Math.min(x, x - th), y - R, Math.abs(th), 2 * R));  // edge band
+    paint(k, '#b3141c', 0.86, 0, 0.32, c => c.ellipse(x, y, R * a, R, 0, 0, Math.PI * 2));            // front face
+    for (let i = 0; i < 8; i++) {                                                                    // cream edge spots
+      const f = i * Math.PI / 4;
+      paint(k, '#efe6d2', 0.88, 0, 0.4, c => c.ellipse(x + Math.cos(f) * R * 0.8 * a, y + Math.sin(f) * R * 0.8, R * 0.13 * a, R * 0.13, 0, 0, Math.PI * 2));
+    }
+    paint(k, '#d8b25a', 0.84, 1, 0.3, c => c.ellipse(x, y, R * 0.5 * a, R * 0.5, 0, 0, Math.PI * 2));  // brass centre (slightly inset)
+    T[k].globalAlpha = 1;
+  }
+}
+// #Chips #Draw | uses: flyChips, chipState, drawChip, CHIP_R | used by: drawScene
+function drawChips(T) {
+  const now = performance.now();
+  for (const c of flyChips) {
+    const st = chipState(c, now);
+    if (st.t < 0 || st.t >= 1) continue;
+    drawChip(T, st.x, st.y, CHIP_R * st.s, st.ang, st.a);
+  }
+}
+// #Chips | uses: flyChips, chipState, chipRect, markDirty, chipsFlashAt, CHIPS, CHIP_FLASH_MS, sfx | used by: frame
+// Redraws only the small squares around moving chips; a chip landing in CHIPS makes the window flash.
+function stepChips(now) {
+  for (let i = flyChips.length - 1; i >= 0; i--) {
+    const c = flyChips[i], st = chipState(c, now);
+    if (c.last) markDirty(c.last);
+    if (st.t >= 1) { flyChips.splice(i, 1); if (c.kind === 'in') { chipsFlashAt = now; markDirty(CHIPS); sfx('clack'); } continue; }
+    if (st.t < 0) { c.last = null; continue; }
+    c.last = chipRect(st); markDirty(c.last);
+  }
+  if (now - chipsFlashAt < CHIP_FLASH_MS + 50) markDirty(CHIPS);
+}
+
+// --------------------------------------------------------------- #Bet (Betting mode)
+// #Bet #Layout | uses: lay.boxRects | used by: drawBoxes, onClick
+// Where a word's bet light sits: just left of its box.
+function betLight(b) { const r = lay.boxRects[b]; return { x: r.x - 14, y: r.y + r.h / 2 }; }
+// #Bet | uses: game, layoutPlay, markAll | used by: onClick (bet light, betting phase only)
+// A light can be switched until the first letter goes into that word. Needs at least 1 chip to switch on.
+function toggleBet(b) {
+  const bx = game.boxes[b];
+  if (!game.betPhase) return;
+  if (bx.cells.some(id => id != null)) { game.betMsg = 'Bets can only change before a word has letters'; markAll(); return; }
+  if (!bx.bet && game.chips < 1) { game.betMsg = 'You need at least 1 chip to bet'; markAll(); return; }
+  bx.bet = !bx.bet;
+  game.betMsg = bx.bet ? `Bet placed on word ${b + 1}` : `Bet taken off word ${b + 1}`;
+  console.log(`[WordGame] ${game.betMsg} (chips ${game.chips})`);
+  layoutPlay(); markAll();
+}
+// #Bet | uses: game, settings, BET_WIN, WRONG_COST, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
+// The reveal: ends the one-time betting phase for this game (lights gone, hints back, can't be switched on again).
+// Each bet word: all right = +5 chips (plus 1 per letter) and solved. Otherwise each wrong letter - and each empty
+// cell - costs 2 chips; right letters still earn 1 each and lock in; wrong letters go back to the tray; the word plays on as normal.
+function endBetPhase() {
+  if (!game.betPhase) return;
+  game.betPhase = false;
+  const pf = game.perf, now = performance.now();
+  if (!game.boxes.some(bx => bx.bet && !bx.done)) {
+    game.betMsg = 'Betting is over for this game';
+    console.log('[WordGame] Betting phase ended with no bets');
+    if (!game.over) layoutPlay(); markAll(); return;
+  }
+  let won = 0, lost = 0, gain = 0, loss = 0;
+  game.boxes.forEach((bx, b) => {
+    if (!bx.bet || bx.done) return;
+    bx.bet = false;
+    let right = 0, wrong = 0;
+    bx.cells.forEach((id, i) => {
+      if (id == null) { wrong++; return; }                 // empty cell at the reveal counts as wrong
+      const t = game.tiles[id];
+      if (t.ch === bx.word[i]) { right++; t.glowAt = now; }
+      else { wrong++; bx.cells[i] = null; t.where = { type: 'tray' }; }
+    });
+    pf.hits += right; pf.misses += wrong;
+    if (wrong) pf.streak = 0; else { pf.streak += right; pf.streakBest = Math.max(pf.streakBest, pf.streak); }
+    gain += right; loss += wrong * WRONG_COST;
+    if (!wrong) { won++; gain += BET_WIN; } else lost++;
+    const r = lay.boxRects[b];                                                    // #Chips: show the win / loss
+    spawnChips('in', right + (wrong ? 0 : BET_WIN), r.x + r.w / 2, r.y + r.h / 2);
+    if (wrong) spawnChips('drop', wrong * WRONG_COST);
+    console.log(`[WordGame] Settle word ${b + 1} "${bx.word}": ${right} right, ${wrong} wrong`);
+  });
+  game.chips += gain - loss;
+  game.betMsg = `Reveal: ${won} won, ${lost} lost  (+${gain} / −${loss} chips)`;
+  console.log(`[WordGame] ${game.betMsg}; chips now ${game.chips}`);
+  startShow('letter');
+  quietWordSfx = true; game.boxes.forEach((bx, b) => checkBox(b)); quietWordSfx = false;   // one sound for the whole settle
+  sfx(won ? 'jackpot' : loss ? 'thunk' : 'click');
+  checkRestrictors();
+  if (!game.over) layoutPlay();
+  markAll();
+}
+// #Bet | uses: game, BUY_COST, openBox, spawnChips, lay.cells, checkBox, layoutPlay, markAll | used by: BUY LETTER button
+// Spends 10 chips to place one correct letter (never into a bet word). Can't be bought on credit.
+function buyLetter() {
+  if (game.chips < BUY_COST) return;
+  const open = openBox(), spots = [];
+  game.boxes.forEach((bx, b) => {
+    if (bx.done || bx.bet || (open >= 0 && b !== open)) return;
+    bx.cells.forEach((id, i) => {
+      if (id != null) return;
+      const t = game.tiles.find(t => t.where.type === 'tray' && t.ch === bx.word[i]);
+      if (t) spots.push({ b, i, t });
+    });
+  });
+  if (!spots.length) { game.betMsg = 'No letter to buy right now'; markAll(); return; }
+  const { b, i, t } = spots[Math.floor(Math.random() * spots.length)];
+  game.boxes[b].cells[i] = t.id; t.where = { type: 'cell', b, i }; t.glowAt = performance.now();
+  game.chips -= BUY_COST;
+  { const cc = lay.cells[b][i]; spawnChips('out', BUY_COST, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: pay for it
+  game.betMsg = `Bought a letter (−${BUY_COST} chips)`;
+  console.log(`[WordGame] Bought "${t.ch}" for word ${b + 1}, cell ${i + 1}; chips now ${game.chips}`);
+  checkBox(b);
+  if (!game.over) layoutPlay();
+  markAll();
+}
+
+// --------------------------------------------------------------- #Rules (readme shown in the game)
+// #Rules | uses: nothing | used by: drawRules, layoutSetup
+// Every rule of the game in plain words. Keep this in step with the code whenever a rule changes.
+const RULES = [
+  { title: 'HOW TO PLAY', lines: [
+    'Each box at the top hides one word. You are not told which word goes where.',
+    'The tray at the bottom holds exactly the letters for the words on the board, no more and no less.',
+    'Drag letters from the tray into the boxes. The right letter locks in for good and glows red hot, then cools down.',
+    'A wrong letter drops straight back into the tray. That counts as a miss.',
+    'Fill every letter of a word to solve it. The word fades away and the lights go wild.',
+    'Each solved word gives you a free letter: one right letter is placed for you in another word. If that finishes a word too, you get another one.',
+    'Every right letter you place earns 1 chip. Chips start at 0 each game and carry from board to board.',
+    'Clear the whole board and a new one is dealt. Your score keeps adding up. Words do not come back until the list has been used up.',
+    'Score for each word: its number of letters x 10 x the level (Easy 1, Medium 2, Hard 3).' ] },
+  { title: 'PLACING LETTERS', lines: [
+    'A letter lands where its middle is, not where the pointer is. If its middle is in the gap between two boxes, it goes into the nearer one.',
+    'When a letter is in position to drop, the box under it lights up. This only means it will land there, not that it is right.',
+    'Hold the letter still over a lit box and the light flares, showing the dust on the lens.',
+    'The letter you are holding glows and lights up the machine around it.',
+    'Dropping a letter on a box that is already filled, or anywhere away from the boxes, just sends it back to the tray. That is not a miss.',
+    'Locked letters cannot be moved.' ] },
+  { title: 'GAME OPTIONS', lines: [
+    'Difficulty: Easy has short common words. Medium and Hard have longer words.',
+    'Word boxes: how many words are on each board, from 1 to 12.',
+    'Timer and Time limit: play against the clock. When it reaches zero, the game is over.',
+    'Hints: move the pointer over a word and one of its letters shows in its box for 20 seconds, then fades away over 10 seconds. It only shows while that box is empty. Once it has gone, hover again to bring it back.',
+    'Free letter: On means each solved word places one right letter for you. Off means you place every letter yourself.',
+    'Betting: turns on the betting phase at the start of each game (see the Betting page).',
+    'Sound: switch it on or off and set the volume (1 to 5) at the bottom of the setup screen. Sound starts after your first click.' ] },
+  { title: 'WORD LISTS', lines: [
+    'The game comes with 3031 common English words built in: 1031 Easy, 1000 Medium and 1000 Hard. Names of people and abbreviations are left out.',
+    'Load word list: click it and pick a file to play with your own words. It replaces the built-in list until the page is reloaded.',
+    'A list can be one list of words, which the game sorts by length (3 to 4 letters Easy, 5 to 6 Medium, 7 to 9 Hard), or separate Easy, Medium and Hard lists.',
+    'Only plain letters a to z are used. Words with other characters, words that are too short or too long, and repeats are left out.',
+    'After loading, the setup screen tells you how many words loaded for each level and what was left out, with examples. If the file has a mistake, it tells you which line.',
+    'If a level has fewer words than the number of boxes you chose, the board has fewer boxes.' ] },
+  { title: 'RESTRICTORS: FOR A HARDER GAME', lines: [
+    'Miss limit: you may miss this many times. One more miss and the game is over.',
+    'Hit rate floor: your share of right letters must stay at or above this number. It starts checking from your 10th drop.',
+    'Word clock: once a word has its first letter, you have this many seconds to finish it, or the game is over.',
+    'Fading tray: 10 seconds after each board is dealt, the letters in the tray go blank. Remember where they are. Picking one up shows it.',
+    'Order lock: words must be solved in order, left to right, top to bottom. Words that are not open yet are dimmed and take no letters. Free and bought letters go into the open word.',
+    'Pausing with PERF also pauses the word clock and the fading tray.' ] },
+  { title: 'BETTING', lines: [
+    'Turn Betting on at the setup screen. Each game then opens with a one-time betting phase: the BETTING switch on the bottom row is lit. No chips, or no bets? Just click it and play on.',
+    'During the betting phase there are no hints. Words you do not bet on play as normal and earn chips.',
+    'Bet on a word by clicking the light to its left. You need at least 1 chip, and the word must have no letters yet. Click again to take the bet off.',
+    'In a word you bet on, letters stay wherever you drop them. Nothing locks in and nothing bounces back until the reveal. You can move them around.',
+    'Click the BETTING switch to end the phase. That is the reveal: your bets are judged, the lights go away, hints come back, and betting cannot be switched on again this game.',
+    'A word that is all right pays 5 chips, plus 1 chip for each letter, and is solved. Each wrong letter or empty box costs 2 chips. Wrong letters go back to the tray.',
+    'Chips can go below zero. Wrong letters at the reveal count as misses for the Miss limit and Hit rate floor.' ] },
+  { title: 'ON THE SCREEN', lines: [
+    'Top: your score, the level, the board number and, with the Timer on, the time left.',
+    'Bottom left: your hits and misses for all the games you have played.',
+    'Bottom middle: messages about your restrictors and bets.',
+    'CHIPS: how many chips you have. It flashes when a chip lands in it.',
+    'BUY LETTER: spend 10 chips to have one right letter placed for you. You need the full 10 chips. It never goes into a word you bet on.',
+    'PERF: pauses the game and shows how you are doing. End Game: finishes a game that has no timer.',
+    'When a game ends, the panel says why, with your score. Play Again starts a new game with the same settings. Menu goes back to the setup screen.',
+    'If your browser cannot show the 3D look, the game is shown flat with a note at the top. Everything still plays the same.' ] },
+  { title: 'YOUR PROGRESS', lines: [
+    'PERF compares this game with your own past games: accuracy, time per word, words per minute, best streak, and words solved faster than before.',
+    'Green lines are improvements. Gold "Next goal" lines are things to work on.',
+    'Your progress is kept in this browser on this computer, and is saved when each game ends.',
+    'When a game ends, the panel tells you why: time ran out, out of misses, hit rate too low, word clock ran out, or you ended it.' ] }
+];
+// #Rules #Draw | uses: font | used by: drawRules
+// Splits text into lines that fit maxW at the given font.
+function wrapText(T, text, maxW, fnt) {
+  T.col.font = fnt;
+  const out = []; let line = '';
+  for (const w of text.split(' ')) {
+    const t = line ? line + ' ' + w : w;
+    if (T.col.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t;
+  }
+  if (line) out.push(line);
+  return out;
+}
+// #Rules #Draw | uses: RULES, rulesPage, drawFrame, textAll, font, PAL, wrapText, drawButton, ui.buttons | used by: drawSetup
+function drawRules(T) {
+  const pg = RULES[rulesPage];
+  T.col.fillStyle = 'rgba(0,0,0,0.6)'; T.col.fillRect(0, 0, W, H);
+  drawFrame(T, 330, 160, 1260, 790);
+  textAll(T, pg.title, W / 2, 225, font(40, true), PAL.brassText, null, 'center', 5);
+  textAll(T, `PAGE ${rulesPage + 1} OF ${RULES.length}`, W / 2, 268, font(18, true), PAL.brassDim, null, 'center', 3);
+  const f = font(25);
+  let y = 320;
+  for (const ln of pg.lines) {
+    const parts = wrapText(T, ln, 1120, f);
+    parts.forEach((t, k) => textAll(T, (k ? '   ' : '•  ') + t, 400, y + k * 32, f, PAL.cream, null, 'left'));
+    y += parts.length * 32 + 12;
+  }
+  for (const b of ui.buttons) drawButton(T, b);
+}
+
+// --------------------------------------------------------------- #Perf
+const PERF_KEY = 'wordgame.perf.v1';
+// #Perf | uses: nothing | used by: loadStore
+function blankStore() {
+  return { v: 1, hits: 0, misses: 0, games: 0, words: 0, len: {}, wpmBest: 0, wpmSum: 0, wpmGames: 0,
+    best: { easy: 0, medium: 0, hard: 0 }, streakBest: 0 };
+}
+let storeOK = true;
+// #Perf | uses: PERF_KEY, blankStore | used by: startup (store)
+// Reads saved progress from this browser. Anything unreadable starts fresh and is reported to the console.
+function loadStore() {
+  try {
+    const raw = localStorage.getItem(PERF_KEY);
+    if (!raw) { console.log('[WordGame] Progress: nothing saved yet, starting fresh'); return blankStore(); }
+    const d = JSON.parse(raw);
+    if (!d || d.v !== 1) { console.warn('[WordGame] Progress: saved data is an unknown version, starting fresh:', d); return blankStore(); }
+    const s = Object.assign(blankStore(), d);
+    s.best = Object.assign(blankStore().best, d.best);
+    console.log('[WordGame] Progress loaded:', s);
+    return s;
+  } catch (err) {
+    storeOK = false;
+    console.warn('[WordGame] Progress: this browser would not give back saved data:', err);
+    return blankStore();
+  }
+}
+const store = loadStore();
+// #Perf | uses: PERF_KEY, store | used by: commitPerf
+function saveStore() {
+  try { localStorage.setItem(PERF_KEY, JSON.stringify(store)); storeOK = true; }
+  catch (err) { storeOK = false; console.warn('[WordGame] Progress: this browser would not save progress:', err); }
+}
+// #Perf | uses: nothing | used by: startGame
+function newPerf() {
+  return { hits: 0, misses: 0, streak: 0, streakBest: 0, words: [], faster: 0, start: performance.now(), paused: 0,
+    pauseAt: null, committed: false };
+}
+// #Perf | uses: game.perf | used by: onUp, checkBox, perfLines, commitPerf
+// Game time: real time minus time spent with PERF open.
+function gameNow() {
+  const p = game.perf;
+  return (p.pauseAt != null ? p.pauseAt : performance.now()) - p.paused;
+}
+// #Perf | uses: game.perf, gameNow | used by: perfLines, commitPerf
+function perfMinutes() { return (gameNow() - game.perf.start) / 60000; }
+// #Perf #Input | uses: game, drag, layoutPlay, markAll | used by: PERF button
+function openPerf() {
+  if (drag) return;
+  game.perfOpen = true; game.perf.pauseAt = performance.now();
+  layoutPlay(); markAll();
+}
+// #Perf #Input | uses: game, settings, layoutPlay, markAll | used by: Close button
+function closePerf() {
+  const d = performance.now() - game.perf.pauseAt;
+  game.perf.paused += d; game.perf.pauseAt = null;
+  if (settings.timed) game.endAt += d;
+  game.perfOpen = false;
+  layoutPlay(); markAll();
+}
+// #Perf | uses: game, store, settings, perfMinutes, saveStore | used by: endGame
+// Folds the finished game into the saved progress.
+function commitPerf() {
+  const p = game.perf;
+  if (!p || p.committed) return;
+  if (p.pauseAt != null) { p.paused += performance.now() - p.pauseAt; p.pauseAt = null; game.perfOpen = false; }
+  const mins = perfMinutes();
+  store.hits += p.hits; store.misses += p.misses; store.games++; store.words += game.spelled;
+  for (const w of p.words) {
+    const e = store.len[w.len] || (store.len[w.len] = { n: 0, total: 0, best: 0 });
+    e.n++; e.total += w.ms; if (!e.best || w.ms < e.best) e.best = w.ms;
+  }
+  if (mins >= 0.25 && game.spelled > 0) {
+    const wpm = game.spelled / mins;
+    store.wpmBest = Math.max(store.wpmBest, wpm); store.wpmSum += wpm; store.wpmGames++;
+  }
+  store.best[settings.level] = Math.max(store.best[settings.level], game.score);
+  store.streakBest = Math.max(store.streakBest, p.streakBest);
+  p.committed = true;
+  saveStore();
+  console.log('[WordGame] Progress saved:', JSON.parse(JSON.stringify(store)));
+}
+// #Perf | uses: game, store, settings, LEVEL_NAME, perfMinutes, ratioText, storeOK | used by: drawPerf
+// Lines for the PERF panel. k: head (section), good (an improvement), goal (something to work on), plain.
+function perfLines() {
+  const p = game.perf, s = store, out = [];
+  const secs = ms => (ms / 1000).toFixed(1) + ' s';
+  if (!storeOK) out.push({ k: 'goal', t: "This browser isn't keeping your progress, so it starts fresh each visit." });
+  if (s.games === 0) out.push({ k: 'plain', t: 'This is your first game on record. These numbers become your marks to beat.' });
+  out.push({ k: 'head', t: 'This game' });
+  const n = p.hits + p.misses;
+  if (!n) out.push({ k: 'plain', t: 'Accuracy: place a letter to get started.' });
+  else {
+    const acc = Math.round(p.hits / n * 100), pn = s.hits + s.misses, usual = pn ? Math.round(s.hits / pn * 100) : null;
+    if (usual == null || acc === usual) out.push({ k: 'plain', t: `Accuracy: ${acc}%` + (usual != null ? ' — right on your usual' : '') });
+    else if (acc > usual) out.push({ k: 'good', t: `Accuracy: ${acc}% — up from your usual ${usual}%` });
+    else out.push({ k: 'goal', t: `Accuracy: ${acc}% — next goal: your usual ${usual}%` });
+  }
+  if (!p.words.length) out.push({ k: 'plain', t: 'Time per word: finish a word to see it.' });
+  else {
+    const avg = p.words.reduce((a, w) => a + w.ms, 0) / p.words.length;
+    const known = p.words.filter(w => s.len[w.len] && s.len[w.len].n);
+    const usual = known.length ? known.reduce((a, w) => a + s.len[w.len].total / s.len[w.len].n, 0) / known.length : null;
+    if (usual == null) out.push({ k: 'plain', t: `Time per word: ${secs(avg)}` });
+    else if (avg < usual) out.push({ k: 'good', t: `Time per word: ${secs(avg)} — faster than your usual ${secs(usual)}` });
+    else out.push({ k: 'goal', t: `Time per word: ${secs(avg)} — next goal: under ${secs(usual)}` });
+  }
+  const mins = perfMinutes();
+  if (mins < 0.25 || !game.spelled) out.push({ k: 'plain', t: 'Words per minute: shows up once you have spelled a word and played 15 seconds.' });
+  else {
+    const wpm = game.spelled / mins, avgW = s.wpmGames ? s.wpmSum / s.wpmGames : null;
+    if (s.wpmGames && wpm > s.wpmBest) out.push({ k: 'good', t: `Words per minute: ${wpm.toFixed(1)} — a new personal best!` });
+    else if (avgW != null && wpm > avgW) out.push({ k: 'good', t: `Words per minute: ${wpm.toFixed(1)} — above your average of ${avgW.toFixed(1)}` });
+    else if (avgW != null) out.push({ k: 'goal', t: `Words per minute: ${wpm.toFixed(1)} — next goal: your average of ${avgW.toFixed(1)}` });
+    else out.push({ k: 'plain', t: `Words per minute: ${wpm.toFixed(1)}` });
+  }
+  if (s.games && p.streakBest > s.streakBest) out.push({ k: 'good', t: `Best hit streak: ${p.streakBest} in a row — a new all-time best!` });
+  else out.push({ k: 'plain', t: `Best hit streak: ${p.streakBest} in a row` + (s.games ? ` (all-time best: ${s.streakBest})` : '') });
+  if (p.faster) out.push({ k: 'good', t: `You spelled ${p.faster} ${p.faster === 1 ? 'word' : 'words'} faster than your average for that length.` });
+  out.push({ k: 'head', t: 'All time' });
+  const best = Object.assign({}, s.best); best[settings.level] = Math.max(best[settings.level], game.score);
+  out.push({ k: 'plain', t: `Best scores: Easy ${best.easy}   ·   Medium ${best.medium}   ·   Hard ${best.hard}` });
+  const fast = {};
+  for (const [L, e] of Object.entries(s.len)) if (e.best) fast[L] = e.best;
+  for (const w of p.words) if (!fast[w.len] || w.ms < fast[w.len]) fast[w.len] = w.ms;
+  const fl = Object.keys(fast).map(Number).sort((a, b) => a - b).map(L => `${L} letters ${secs(fast[L])}`);
+  if (!fl.length) out.push({ k: 'plain', t: 'Fastest words: none yet.' });
+  else for (let i = 0; i < fl.length; i += 4) out.push({ k: 'plain', t: (i ? '' : 'Fastest words: ') + fl.slice(i, i + 4).join('   ·   ') });
+  out.push({ k: 'plain', t: `Games played: ${s.games + 1} (counting this one)   ·   Words spelled: ${s.words + game.spelled}` });
+  out.push({ k: 'plain', t: ratioText() });
+  return out;
+}
+// #Perf #Draw | uses: perfLines, drawFrame, textAll, drawButton, ui.buttons | used by: drawScene
+function drawPerf(T) {
+  T.col.fillStyle = 'rgba(0,0,0,0.6)'; T.col.fillRect(0, 0, W, H);
+  drawFrame(T, 330, 160, 1260, 790);
+  textAll(T, 'YOUR PROGRESS', W / 2, 225, font(44, true), PAL.brassText, null, 'center', 5);
+  const col = { head: PAL.brassText, good: PAL.good, goal: PAL.amber, plain: PAL.cream };
+  let y = 290;
+  for (const ln of perfLines().slice(0, 15)) {
+    const head = ln.k === 'head';
+    if (head && y > 290) y += 8;
+    textAll(T, head ? ln.t.toUpperCase() : ln.t, 400, y, head ? font(26, true) : font(25), col[ln.k], null, 'left', head ? 3 : 0);
+    y += head ? 42 : 36;
+  }
+  for (const b of ui.buttons) drawButton(T, b);
+}
+
+// --------------------------------------------------------------- #Import
+// #Import | uses: nothing | used by: importText
+// Finds where a broken file goes wrong so the player can be told the line number.
+function locateJsonError(s) {
+  let i = 0;
+  const ws = () => { while (i < s.length && ' \t\n\r'.includes(s[i])) i++; };
+  const fail = () => { throw i; };
+  function str() { i++; while (i < s.length) { const c = s[i]; if (c === '"') { i++; return; } if (c === '\\') { i += 2; continue; } if (c < ' ') fail(); i++; } fail(); }
+  function val() {
+    ws(); const c = s[i];
+    if (c === '{') { i++; ws(); if (s[i] === '}') { i++; return; }
+      for (;;) { ws(); if (s[i] !== '"') fail(); str(); ws(); if (s[i] !== ':') fail(); i++; val(); ws();
+        if (s[i] === ',') { i++; continue; } if (s[i] === '}') { i++; return; } fail(); } }
+    if (c === '[') { i++; ws(); if (s[i] === ']') { i++; return; }
+      for (;;) { val(); ws(); if (s[i] === ',') { i++; continue; } if (s[i] === ']') { i++; return; } fail(); } }
+    if (c === '"') { str(); return; }
+    const m = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/.exec(s.slice(i, i + 64));
+    if (m && m[0].length) { i += m[0].length; return; }
+    for (const w of ['true', 'false', 'null']) if (s.startsWith(w, i)) { i += w.length; return; }
+    fail();
+  }
+  try { val(); ws(); if (i < s.length) fail(); return null; }
+  catch (p) {
+    if (typeof p !== 'number') throw p;
+    const before = s.slice(0, p);
+    return { pos: p, line: before.split('\n').length, col: p - before.lastIndexOf('\n') };
+  }
+}
+// #Import | uses: nothing | used by: applyData
+const REASONS = {               // [one, many]
+  notText: ['was blank or not a word', 'were blank or not words'],
+  letters: ['had something other than the letters a to z', 'had something other than the letters a to z'],
+  short: ['was too short', 'were too short'],
+  long: ['was too long to fit in a box', 'were too long to fit in a box'],
+  dup: ['appeared more than once', 'appeared more than once']
+};
+// #Import | uses: nothing | used by: applyData
+function nWords(n) { return n + (n === 1 ? ' word' : ' words'); }
+// #Import #Words | uses: words, REASONS, nWords | used by: importText, loadBuiltin
+// Accepts {"words":{"easy":[...],"medium":[...],"hard":[...]}} or a plain list sorted by length
+// (3-4 Easy, 5-6 Medium, 7-9 Hard). Returns report lines; only replaces the list if something usable came in.
+function applyData(data, label, source) {
+  const out = { easy: [], medium: [], hard: [] }, skipped = {}, seen = new Set(), notes = [];
+  const skip = (why, w) => { (skipped[why] = skipped[why] || []).push(w); };
+  const clean = (w, min, max) => {
+    if (typeof w !== 'string' || !w.trim()) { skip('notText', w); return null; }
+    const x = w.trim().toLowerCase();
+    if (!/^[a-z]+$/.test(x)) { skip('letters', w); return null; }
+    if (x.length < min) { skip('short', w); return null; }
+    if (x.length > max) { skip('long', w); return null; }
+    if (seen.has(x)) { skip('dup', w); return null; }
+    seen.add(x); return x;
+  };
+  let name = label;
+  if (Array.isArray(data)) {
+    for (const w of data) {
+      const x = clean(w, 3, 9); if (!x) continue;
+      out[x.length <= 4 ? 'easy' : x.length <= 6 ? 'medium' : 'hard'].push(x);
+    }
+  } else if (data && typeof data === 'object' && data.words && typeof data.words === 'object' && !Array.isArray(data.words)) {
+    if (typeof data.name === 'string' && data.name.trim()) name = data.name.trim();
+    for (const L of LEVELS) {
+      const arr = data.words[L];
+      if (arr == null) { notes.push({ k: 'warn', t: `There's no ${LEVEL_NAME[L]} list in this file.` }); continue; }
+      if (!Array.isArray(arr)) { notes.push({ k: 'warn', t: `The ${LEVEL_NAME[L]} part of this file isn't a list of words, so it was left out.` }); continue; }
+      for (const w of arr) { const x = clean(w, 2, 12); if (x) out[L].push(x); }
+    }
+  } else {
+    console.error(`[WordGame] Import "${label}": top level is neither a list nor {words:{easy,medium,hard}}. Got:`, data);
+    return { ok: false, lines: [
+      { k: 'bad', t: `The game couldn't find a word list in "${label}".` },
+      { k: 'ok', t: 'It needs to be one list of words, or separate Easy, Medium and Hard lists.' }] };
+  }
+  const total = out.easy.length + out.medium.length + out.hard.length;
+  const nSkip = Object.values(skipped).reduce((a, v) => a + v.length, 0);
+  console.group(`[WordGame] Word list from ${source}: "${name}"`);
+  console.log('Kept per level:', { easy: out.easy.length, medium: out.medium.length, hard: out.hard.length, total });
+  console.log('Skipped total:', nSkip);
+  for (const [why, list] of Object.entries(skipped)) console.log(`Skipped, ${REASONS[why][1]} (${list.length}):`, list);
+  console.groupEnd();
+  const lines = [];
+  const ex = list => list.slice(0, 3).map(w => '"' + String(w).slice(0, 20) + '"').join(', ');
+  const why = Object.entries(skipped).map(([k, list]) => ({ k: 'warn', t: `• ${list.length} ${REASONS[k][list.length === 1 ? 0 : 1]} — for example ${ex(list)}` }));
+  if (total === 0) {
+    return { ok: false, lines: [{ k: 'bad', t: `None of the words in "${label}" could be used.` }, ...why.slice(0, 5), ...notes] };
+  }
+  Object.assign(words, out, { name });
+  lines.push({ k: 'ok', t: source === 'built-in' ? `Built-in word list ready: "${name}".` : `Loaded "${name}".` });
+  lines.push({ k: 'ok', t: `Easy: ${nWords(out.easy.length)}   ·   Medium: ${nWords(out.medium.length)}   ·   Hard: ${nWords(out.hard.length)}` });
+  lines.push(...notes);
+  if (nSkip) { lines.push({ k: 'warn', t: `${nSkip} word${nSkip === 1 ? ' was' : 's were'} left out:` }); lines.push(...why); }
+  else lines.push({ k: 'ok', t: 'Nothing was left out.' });
+  return { ok: true, lines };
+}
+// #Import | uses: locateJsonError, applyData, importLines, layoutSetup, markAll | used by: picker change
+function importText(text, fileName) {
+  const keep = { k: 'ok', t: `Still using "${words.name || 'the previous list'}".` };
+  text = text.replace(/^﻿/, '');
+  if (!text.trim()) {
+    console.warn(`[WordGame] Import "${fileName}": file is empty`);
+    importLines = [{ k: 'bad', t: `"${fileName}" is empty. Pick a file that has your words in it.` }, keep];
+  } else {
+    let data, err = null;
+    try { data = JSON.parse(text); } catch (e) { err = e; }
+    if (err) {
+      const loc = locateJsonError(text);
+      console.group(`[WordGame] Import "${fileName}": could not be read`);
+      console.error('Browser message:', err.message);
+      console.error('Located problem:', loc);
+      if (loc) console.error('That line reads:', JSON.stringify(text.split('\n')[loc.line - 1]));
+      console.groupEnd();
+      importLines = [
+        { k: 'bad', t: `"${fileName}" couldn't be read as a word list.` },
+        loc ? { k: 'bad', t: `There's a mistake on line ${loc.line}. Check that line, and the end of the line just before it.` }
+            : { k: 'bad', t: 'The game could not tell which line has the mistake.' },
+        { k: 'ok', t: 'Fix it and load the file again.' }, keep];
+    } else {
+      const r = applyData(data, fileName, 'file');
+      importLines = r.ok ? r.lines : [...r.lines, keep];
+    }
+  }
+  layoutSetup(); markAll();
+}
+// #Import | uses: importText | used by: Load word list button (via picker.click)
+picker.addEventListener('change', () => {
+  const f = picker.files && picker.files[0];
+  if (!f) return;
+  f.text().then(t => importText(t, f.name), err => {
+    console.error('[WordGame] Could not open the chosen file:', err);
+    importLines = [{ k: 'bad', t: `"${f.name}" could not be opened. Try picking it again.` }];
+    markAll();
+  });
+});
+// #Words #Import | uses: BUILTIN_LIST, applyData, importLines | used by: startup
+function loadBuiltin() {
+  if (!BUILTIN_LIST) { importLines = [{ k: 'bad', t: 'No word list yet. Click Load word list to pick one.' }]; return; }
+  importLines = applyData(BUILTIN_LIST, 'Test list', 'built-in').lines;
+}
+
+// --------------------------------------------------------------- #Core startup
+// #Core | uses: everything above | used by: page load
+(function start() {
+  drawCabinet(SC);
+  loadBuiltin();
+  layoutSetup();
+  if (!initGL()) goFlat('WebGL not available');
+  for (const cv of [stage, flat]) {
+    cv.addEventListener('pointerdown', onDown);
+    cv.addEventListener('pointermove', onMove);
+    cv.addEventListener('pointerup', onUp);
+    cv.addEventListener('pointercancel', onUp);
+    cv.addEventListener('click', onClick);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  markAll();
+  requestAnimationFrame(frame);
+  window.WG = {
+    get game() { return game; }, get settings() { return settings; }, get layout() { return lay; },
+    get buttons() { return ui.buttons; }, get words() { return words; }, get mode() { return mode; },
+    get report() { return importLines; }, get store() { return store; }, get storeOK() { return storeOK; }, get sfx() { return sfxCount; }, get drag() { return drag; }, get audio() { return actx ? actx.state : 'not started'; }, lens, W, H, LENS_K
+  };
+})();
+</script>
+</body>
+</html>
