@@ -1662,7 +1662,7 @@ function sfx(name, opt) {
 }
 
 // --------------------------------------------------------------- #Chips (flying 3D poker chips, for show only)
-const CHIP_R = 30, FROWN_MS = 1500, CHIP_MS = { in: 750, out: 650, drop: 1100 }, CHIP_CAP = 12, CHIP_FLASH_MS = 320;
+const CHIP_R = 44, FROWN_MS = 1500, CHIP_MS = { in: 750, out: 650, drop: 1100 }, CHIP_CAP = 12, CHIP_FLASH_MS = 320;
 const flyChips = [];                  // { kind: 'in' | 'out' | 'drop', x0, y0, x1, y1, start, drift }
 let chipsFlashAt = -1e9;
 // #Chips | uses: flyChips, CHIPS, CHIP_CAP, sfx | used by: onUp, endBetPhase, buyLetter
