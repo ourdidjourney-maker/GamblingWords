@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Word Gamble (Working Title)</title>
+<title>Word Game</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
 canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
@@ -63,7 +63,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
 const W = 1920, H = 1080;            // fixed logical size of every offscreen canvas
 const LENS_K = 0.2;                  // #Lens constant, shared by lens() and the shader
 const DROP_GLOW_MS = 120;
-const FLARE_STILL_MS = 500, FLARE_GROW_MS = 1500, FLARE_SETTLE_MS = 200;   // lens flare grows when the letter is held still            // drop-target ring fades in this fast once a letter is in position
+const FLARE_GROW_MS = 1500, FLARE_SETTLE_MS = 200;   // lens flare starts growing the moment the letter is over a slot            // drop-target ring fades in this fast once a letter is in position
 const SETTLE_MS = 1000, FALL_MS = 100, BACK_MS = 350;   // #Settle: letter falls in, clinks on its corners, rests by 1 s; a wrong one then flies home
 const FADE_MS = 1500;                // how long a finished box takes to fade away
 const GLOW_MS = 4000;                // a locked-in letter cools from red hot to ivory over this long
@@ -159,7 +159,7 @@ uniform vec2 uRes, uTex;
 uniform float uBump;
 uniform float uFlash;   // marquee bulb light (0 = idle), driven by the light show
 uniform vec3 uFlare;    // drop-target lens flare: xy = slot centre (0..1), z = strength (0 = off)
-uniform vec2 uFlareAnim; // x = grow (0..1) after holding still, y = time in seconds (drift / breathing)
+uniform vec2 uFlareAnim; // x = grow (0..1) since the letter came over the slot, y = time in seconds (drift / breathing)
 uniform vec3 uHeld;     // the letter being dragged is a light: xy = its centre (0..1), z = strength (0 = nothing held)
 const float K = ${LENS_K.toFixed(6)};
 const float PI = 3.14159265;
@@ -246,22 +246,22 @@ void main(){
   col = pow(col, vec3(1.0/2.2));
   float dirtLit = 0.0;                      // how much light falls on the dirty lens here
   if (uFlare.z > 0.0) {                     // lens flare from the glowing drop slot: halo, streak, two ghosts
-    float g = uFlareAnim.x, tt = uFlareAnim.y, sc = 1.0 + 0.6 * g;     // holding still: grow, tilt, drift, breathe
+    float g = uFlareAnim.x, tt = uFlareAnim.y, sc = 1.2 * (1.0 + 0.6 * g);   // grows on hover; tilt, drift and breathing run at full from the start
     vec2 d = (s - uFlare.xy) * vec2(asp, 1.0);
     float dd = dot(d, d) / (sc * sc);
-    float an = 0.06 * g * sin(tt * 0.9), ca = cos(an), sa = sin(an);
+    float an = 0.06 * sin(tt * 0.9), ca = cos(an), sa = sin(an);
     vec2 dr = vec2(d.x * ca - d.y * sa, d.x * sa + d.y * ca);
     float fl = exp(-dd / 0.0016) * 0.3 + exp(-dd / 0.03) * 0.2   // soft centre so the held letter stays readable
              + exp(-dr.y * dr.y / (0.00003 * sc)) * exp(-abs(dr.x) / (0.22 * (1.0 + g))) * 0.55 * (1.0 + 0.3 * g);
-    vec2 c1 = vec2(1.0) - uFlare.xy + (uFlare.xy - 0.5) * 0.08 * g * sin(tt * 0.7);
-    vec2 c2 = vec2(0.5) + (vec2(0.5) - uFlare.xy) * (0.45 + 0.08 * g * cos(tt * 0.6));
+    vec2 c1 = vec2(1.0) - uFlare.xy + (uFlare.xy - 0.5) * 0.08 * sin(tt * 0.7);
+    vec2 c2 = vec2(0.5) + (vec2(0.5) - uFlare.xy) * (0.45 + 0.08 * cos(tt * 0.6));
     vec2 g1 = (s - c1) * vec2(asp, 1.0), g2 = (s - c2) * vec2(asp, 1.0);
     fl += smoothstep(0.045 * sc, 0.025 * sc, length(g1)) * 0.10 + smoothstep(0.03 * sc, 0.015 * sc, length(g2)) * 0.08;
-    fl *= 1.0 + 0.12 * g * sin(tt * 2.2);
-    col += vec3(1.0, 0.78, 0.45) * fl * uFlare.z;
+    fl *= 1.0 + 0.12 * sin(tt * 2.2);
+    col += vec3(1.0, 0.78, 0.45) * fl * uFlare.z * 1.3;          // 1.3 = flare brightness
     vec2 qq = uv * 2.0 - 1.0;
-    dirtLit += (exp(-dd / 0.06) + 0.35 * exp(-dd / 0.3)) * uFlare.z * (0.6 + 0.8 * g)   // flare light falling on the lens
-              + smoothstep(0.75, 1.35, length(qq)) * 0.25 * uFlare.z;                     // corners catch a little of it too
+    dirtLit += (exp(-dd / 0.06) + 0.35 * exp(-dd / 0.3)) * uFlare.z * (0.6 + 0.8 * g) * 1.3   // flare light falling on the lens
+              + smoothstep(0.75, 1.35, length(qq)) * 0.25 * uFlare.z * 1.3;                     // corners catch a little of it too
   }
   if (uHeld.z > 0.0) {                      // the held letter's glow also shows the lens dust near it
     vec2 dh = (s - uHeld.xy) * vec2(asp, 1.0);
@@ -1084,7 +1084,7 @@ function onDown(e) {
   const r = tileRect(t);
   if (t.where.type === 'cell') game.boxes[t.where.b].cells[t.where.i] = null;   // lifted out of a bet word
   drag = { id: t.id, offx: p.x - r.x, offy: p.y - r.y, x: r.x, y: r.y, s: r.w, target: null,
-    ax: p.x, ay: p.y, stillAt: performance.now(), grow: 0, at: performance.now() };
+    grow: 0, at: performance.now() };
   t.where = { type: 'drag' };
   drag.target = dropTarget(); drag.targetAt = performance.now();
   if (drag.target) markDirty(cellGlowRect(drag.target));
@@ -1097,7 +1097,6 @@ function onMove(e) {
   if (drag) {
     markDirty({ x: drag.x, y: drag.y, w: drag.s, h: drag.s });
     drag.x = p.x - drag.offx; drag.y = p.y - drag.offy;
-    if (Math.hypot(p.x - drag.ax, p.y - drag.ay) > 4) { drag.ax = p.x; drag.ay = p.y; drag.stillAt = performance.now(); }   // flare grows once still
     markDirty({ x: drag.x, y: drag.y, w: drag.s, h: drag.s });
     const nt = dropTarget(), ot = drag.target;               // glowing target box follows the letter's middle
     if ((nt && (!ot || nt.b !== ot.b || nt.i !== ot.i)) || (!nt && ot)) {
@@ -1328,10 +1327,10 @@ function frame() {
   if (game.screen === 'play') stepSettle(now);   // #Settle: letters falling in / rattling / flying home
   if (flyChips.length || performance.now() - chipsFlashAt < CHIP_FLASH_MS + 50) stepChips(now);   // #Chips in flight
   if (drag && drag.target && now - drag.targetAt < DROP_GLOW_MS + 40) markDirty(cellGlowRect(drag.target));   // drop slot fading in
-  if (drag) {                            // lens flare: grows after holding still 0.5 s (over 1.5 s), settles in 0.2 s on moving
-    const dt = Math.min(100, now - (frame.last || now)), still = drag.target && now - drag.stillAt > FLARE_STILL_MS;
-    drag.grow = still ? Math.min(1, drag.grow + dt / FLARE_GROW_MS) : Math.max(0, drag.grow - dt / FLARE_SETTLE_MS);
-    if (drag.grow > 0) needPresent = true;
+  if (drag) {                            // lens flare: grows from the moment the letter is over a slot (over 1.5 s), settles in 0.2 s off it
+    const dt = Math.min(100, now - (frame.last || now));
+    drag.grow = drag.target ? Math.min(1, drag.grow + dt / FLARE_GROW_MS) : Math.max(0, drag.grow - dt / FLARE_SETTLE_MS);
+    if (drag.target || drag.grow > 0) needPresent = true;   // flare moves every frame while it shows
     if (now - drag.at < DROP_GLOW_MS + 40) markDirty({ x: drag.x - 4, y: drag.y - 4, w: drag.s + 8, h: drag.s + 8 });   // held glow fading in
   }
   frame.last = now;
@@ -1560,6 +1559,9 @@ function stepSettle(now) {
 
 // --------------------------------------------------------------- #Loan (switched on at setup; LOAN button during play)
 const LOAN_RATE = 0.10, LOAN_MIN_INTEREST = 1;   // interest added at each new game while anything is still owed
+const LOAN_FEE = 0.25;                            // handling charge on every loan, rounded up, added to what is owed
+// #Loan | uses: LOAN_FEE | used by: takeLoan, drawLoan
+function loanFee(amt) { return amt > 0 ? Math.ceil(amt * LOAN_FEE) : 0; }
 // #Loan | uses: game.chips | used by: openLoan, loanButtons, drawLoan, takeLoan
 // Each loan: up to your chip total; in debt, up to the size of the debt; nothing at 0. As many loans as wanted.
 function loanMax() { return Math.abs(game.chips); }
@@ -1575,14 +1577,15 @@ function openLoan() {
 }
 // #Loan #Input | uses: closePerf | used by: loan panel Close
 function closeLoan() { game.loanOpen = false; closePerf(); }
-// #Loan | uses: game, store, loanMax, saveChips, spawnChips, layoutPlay, markAll | used by: TAKE button
+// #Loan | uses: game, store, loanMax, loanFee, saveChips, spawnChips, layoutPlay, markAll | used by: TAKE button
 function takeLoan() {
   const amt = Math.min(game.loanAmt, loanMax());
   if (amt <= 0) return;
-  game.chips += amt; store.owed += amt;
+  const fee = loanFee(amt);
+  game.chips += amt; store.owed += amt + fee;        // you get amt chips, you owe amt + the handling charge
   saveChips(); spawnChips('in', amt, W / 2, 320);
-  game.betMsg = `Loan: +${amt} chips`;
-  console.log(`[WordGame] Loan taken: ${amt}; chips ${game.chips}, owed ${store.owed}`);
+  game.betMsg = `Loan: +${amt} chips (charge ${fee})`;
+  console.log(`[WordGame] Loan taken: ${amt}, handling charge ${fee}; chips ${game.chips}, owed ${store.owed}`);
   game.loanAmt = loanMax(); game.payAmt = payMax(); layoutPlay(); markAll();
 }
 // #Loan | uses: game, store, payMax, saveChips, spawnChips, layoutPlay, markAll | used by: PAY button
@@ -1610,7 +1613,7 @@ function loanButtons() {
   B.push({ x: 810, y: 700, w: 300, h: 70, label: 'Close', act: closeLoan });
   return B;
 }
-// #Loan #Draw | uses: game, store, loanMax, payMax, drawFrame, textAll, font, PAL, drawButton, ui.buttons | used by: drawScene
+// #Loan #Draw | uses: game, store, loanMax, loanFee, payMax, drawFrame, textAll, font, PAL, drawButton, ui.buttons | used by: drawScene
 function drawLoan(T) {
   T.col.fillStyle = 'rgba(0,0,0,0.6)'; T.col.fillRect(0, 0, W, H);
   drawFrame(T, 560, 240, 800, 560);
@@ -1619,8 +1622,9 @@ function drawLoan(T) {
   const lm = loanMax(), pm = payMax();
   const why = lm ? `Borrow up to ${lm} chips` : 'With 0 chips you cannot borrow.';
   textAll(T, why, W / 2, 425, font(22), lm ? PAL.soft : PAL.amber, null);
+  if (lm && game.loanAmt) textAll(T, `Handling charge ${loanFee(game.loanAmt)}: you will owe ${game.loanAmt + loanFee(game.loanAmt)}`, W / 2, 540, font(20, true), PAL.amber, null);
   textAll(T, store.owed ? (pm ? `Pay back up to ${pm} chips` : 'You need chips to pay back.') : 'Nothing owed.', W / 2, 565, font(22), pm ? PAL.soft : PAL.brassDim, null);
-  textAll(T, 'Anything still owed when a new game starts grows by 10%.', W / 2, 676, font(18), PAL.brassDim, null);
+  textAll(T, 'Every loan adds a 1/4 handling charge. What is owed grows 10% each new game.', W / 2, 676, font(18), PAL.brassDim, null);
   for (const b of ui.buttons) drawButton(T, b);
 }
 
@@ -1765,7 +1769,7 @@ const RULES = [
   { title: 'PLACING LETTERS', lines: [
     'A letter lands where its middle is, not where the pointer is. If its middle is in the gap between two boxes, it goes into the nearer one.',
     'When a letter is in position to drop, the box under it lights up. This only means it will land there, not that it is right.',
-    'Hold the letter still over a lit box and the light flares, showing the dust on the lens.',
+    'Bring the letter over a lit box and the light flares straight away, showing the dust on the lens.',
     'The letter you are holding glows and lights up the machine around it.',
     'Dropping a letter on a box that is already filled, or anywhere away from the boxes, just sends it back to the tray. That is not a miss.',
     'A dropped letter falls into its box and clinks on its corners before it settles. A wrong one rattles, then flies back to the tray. A letter cannot be picked up while it is moving.',
@@ -1815,6 +1819,7 @@ const RULES = [
     'LOAN pauses the game and opens the loans panel. Choose an amount with \u2212 and +, then TAKE.',
     'With chips, you can borrow up to your chip total. In debt, you can borrow up to the size of your debt. With 0 chips you cannot borrow.',
     'Take out as many loans as you like. What you owe shows at the bottom as Owed.',
+    'Every loan has a handling charge of one quarter of the amount, rounded up, added to what you owe: borrow 10 and you owe 13. The panel shows the charge before you TAKE.',
     'Pay back in the same panel with \u2212, + and PAY, up to what you owe or the chips you have.',
     'Anything still owed when a new game starts grows by 10% (at least 1 chip), every game until it is paid off. Switching LOAN off does not stop it.' ] },
   { title: 'YOUR PROGRESS', lines: [
