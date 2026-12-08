@@ -35,13 +35,17 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Layout   where boxes, cells, tray slots and buttons sit
      #Input    pointer: drag, drop (right letter locks, wrong letter goes back), button clicks
      #Game     boards, scoring, timer, fade, game over
-     #Setup    setup screen controls (restrictors incl. SUICIDE: every miss costs a chip)
+     #Setup    setup screen controls (restrictors incl. SUICIDE: every miss costs a chip; JUMBLE)
      #Import   word-list loading and its on-screen / console report
      #Words    the built-in test list
      #WordsPanel  words-solved counter (WORDS button) and per-word breakdown, saved in this browser
      #Rules    the rules readme shown from the setup screen (RULES button)
      #Sound    sound effects made in code (no files); starts on first click
      #Chips    flying 3D poker chips (show only, never changes the count)
+     #Jumble   restrictor: every right letter (bought too, a won bet at the reveal; not the hint box) throws the tray letters
+               high in the air, turning on all three axes, into new spots in 1.2 s (JUMBLE settings block); catchable mid-air
+               (hidden bonus, not in the rules: +1 chip per catch, in onDown);
+               Jumble flight effect off = instant swap
      #Settle   letter drop: falls into the slot, clinks on its corners and settles in 1 s; a wrong letter then flies home
      #Reels    the box under a held letter spins until it is let go, then coasts to a stop if the letter moves on;
                an empty box stops on ? (on a hint box a ? or a frown spins back to the hint letter after 5 s);
@@ -51,7 +55,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Stopwatch green VFD board clock under the score strip; starts at the first letter picked up; Watch button shows/hides it;
                board and game times saved (store.boardTimes, store.timePlayed) and shown in PERF and on Game Over
      #Reset    setup screen: Reset all asks first, then erases every saved value (progress, words, chips, loans, stopwatch, effects)
-     #Effects  EFFECTS panel (setup, and PERF during play): 8 effects switched on/off, saved in the browser
+     #Effects  EFFECTS panel (setup, and PERF during play): 13 effects switched on/off, saved in the browser
      #Loan     loans: LOAN switch at setup, LOAN button + panel in play, borrow as often as wanted, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
      #Show     marquee light show: bulbs + the light they throw (shader uFlash)
@@ -73,6 +77,9 @@ const W = 1920, H = 1080;            // fixed logical size of every offscreen ca
 const LENS_K = 0.2;                  // #Lens constant, shared by lens() and the shader
 const DROP_GLOW_MS = 120;
 const FLARE_GROW_MS = 1500, FLARE_SETTLE_MS = 200;   // lens flare starts growing the moment the letter is over a slot            // drop-target ring fades in this fast once a letter is in position
+// #Jumble settings: flight time (all letters land by then), launch spread, jump height range (px),
+// turns per letter as [fewest, most]: FLIP = end over end, TURN = side to side, SPIN = flat like a wheel (whole turns: lands face up)
+const JUMBLE = { MS: 1200, LAUNCH_MS: 150, UP_MIN: 340, UP_MAX: 480, FLIP: [1, 2], TURN: [2, 3], SPIN: [1, 2] };
 const SETTLE_MS = 1000, FALL_MS = 100, BACK_MS = 350;   // #Settle: letter falls in, clinks on its corners, rests by 1 s; a wrong one then flies home
 // #Reels timer system: every time for the slot-machine reels on a solved word (milliseconds). Change these to tune it.
 const REEL = {
@@ -112,7 +119,7 @@ const notice = document.getElementById('notice');
 const picker = document.getElementById('picker');
 
 const settings = { level: 'easy', boxes: 8, timed: false, time: 120, hints: true, freeLetter: true, betting: false, loan: false, sound: true, volume: 3,
-  missLimit: 0, rateFloor: 0, wordClock: 0, fadeTray: false, orderLock: false, suicide: false };   // restrictors: 0 / false = Off
+  missLimit: 0, rateFloor: 0, wordClock: 0, fadeTray: false, orderLock: false, suicide: false, jumble: false };   // restrictors: 0 / false = Off
 const SUICIDE_COST = 1;               // Suicide restrictor: chips taken for every miss
 const FADE_TRAY_MS = 10000;          // Fading tray: letters go blank this long after a board is dealt
 const STATUS = { x: 730, y: 978, w: 580, h: 58 };   // restrictor status window during play (layoutPlay narrows it in Betting mode)
@@ -120,7 +127,7 @@ const RATIO = { x: 80, y: 978, w: 620, h: 58 };     // hits/misses window during
 const CHIPS = { x: 940, y: 978, w: 200, h: 58 };
 // #Effects: each one can be switched off in the EFFECTS panel to lighten the load on the computer
 const FX_LIST = [['show', 'Marquee light show'], ['flare', 'Lens flare'], ['dirt', 'Lens dust'], ['held', 'Held letter light'],
-  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['frowns', 'Frowny reels'], ['hover', 'Hover reels'], ['showgirl', 'Showgirl pop-up'], ['threeD', '3D look']];
+  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['frowns', 'Frowny reels'], ['hover', 'Hover reels'], ['showgirl', 'Showgirl pop-up'], ['jumble', 'Jumble flight'], ['threeD', '3D look']];
 let fxOpen = false;                  // #Effects panel open over the setup screen
 let resetOpen = false;               // #Reset: the 'Reset everything?' panel is open over the setup screen
 let glLost = false;                  // the 3D view failed or stopped: the 3D look cannot be switched back on
@@ -795,8 +802,9 @@ function drawPanel(T, x, y, w, h, title) {
 function drawSetup(T) {
   drawPanel(T, 110, 150, 1100, 495, 'GAME');
   drawPanel(T, 1230, 150, 620, 495, 'RESTRICTORS');
-  const f = font(28, true), f2 = font(26, true), c = PAL.brassText, ry = k => 166 + 70 * k + 29;   // rows 70 apart
-  ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK', 'SUICIDE'].forEach((t, k) => textAll(T, t, 1255, ry(k), f2, c, null, 'left', 2));
+  const f = font(28, true), f2 = font(26, true), c = PAL.brassText, ry = k => 166 + 70 * k + 29;   // GAME rows 70 apart
+  const rry = k => 166 + 60 * k + 26;                                                                // RESTRICTORS rows 60 apart (7 switches)
+  ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK', 'SUICIDE', 'JUMBLE'].forEach((t, k) => textAll(T, t, 1255, rry(k), f2, c, null, 'left', 2));
   ['DIFFICULTY', 'WORD BOXES', 'TIMER', 'TIME LIMIT', 'HINTS', 'FREE LETTER', 'BETTING'].forEach((t, k) => textAll(T, t, 150, ry(k), f, c, null, 'left', 3));
   const over = rulesPage >= 0 || wordsPage >= 0 || fxOpen || resetOpen;   // a panel covers the setup screen
   if (!over) for (const b of ui.buttons) drawButton(T, b);
@@ -875,11 +883,11 @@ function drawBoxes(T) {
     }
   });
 }
-// #Draw #Game | uses: game.tiles, lay.slots, drawTile, trayBlank | used by: drawScene
+// #Draw #Game | uses: game.tiles (anim, jumble), lay.slots, drawTile, trayBlank | used by: drawScene
 function drawTray(T) {
   const blank = trayBlank();                 // Fading tray: letters hidden until picked up
   for (const t of game.tiles) {
-    if (t.where.type !== 'tray' || t.anim) continue;   // #Settle: a wrong letter still on its way home is drawn by drawSettling
+    if (t.where.type !== 'tray' || t.anim || t.jumble) continue;   // #Settle / #Jumble: letters in flight are drawn by drawSettling / drawJumble
     const s = lay.slots[t.home];
     if (inView(s.x, s.y, s.s, s.s)) drawTile(T, s.x, s.y, s.s, blank ? '' : t.ch, 0);
   }
@@ -1046,7 +1054,7 @@ function drawOver(T) {
   if (w && w.gameMs != null) textAll(T, `Game time ${clock(w.gameMs, true)}` + (w.best != null ? `   \u00b7   Fastest board ${clock(w.best)}` : ''), W / 2, 572, font(24), PAL.soft, null);
   for (const b of ui.buttons) drawButton(T, b);
 }
-// #Draw | uses: SC, drawBulbs, drawMarquee, drawSetup, drawBoxes, drawTray, drawRatio, drawStatus, drawButton, drawHint, drawDrag, drawChips, drawPerf, drawOver | used by: render
+// #Draw | uses: SC, drawBulbs, drawMarquee, drawSetup, drawBoxes, drawTray, drawRatio, drawStatus, drawButton, drawSettling, drawJumble, drawHint, drawDrag, drawChips, drawPerf, drawOver | used by: render
 function drawScene(T, cabinetDone) {
   if (!cabinetDone) for (const k of ['col', 'hgt', 'mr']) T[k].drawImage(SC[k + 'C'], 0, 0);
   drawBulbs(T);
@@ -1059,6 +1067,7 @@ function drawScene(T, cabinetDone) {
   drawWatch(T);                          // #Stopwatch display under the score strip
   if (!game.over && !game.perfOpen) for (const b of ui.buttons) if (inView(b.x - 4, b.y - 4, b.w + 8, b.h + 8)) drawButton(T, b);
   drawSettling(T);
+  drawJumble(T);                         // #Jumble: tray letters in the air
   drawHint(T);
   drawDrag(T);
   drawChips(T);
@@ -1068,7 +1077,7 @@ function drawScene(T, cabinetDone) {
 }
 
 // --------------------------------------------------------------- #Layout
-// #Layout #Setup | uses: settings (level, boxes, timed, time, hints, freeLetter, betting, loan, sound, volume, missLimit, rateFloor, wordClock, fadeTray, orderLock, suicide), rulesPage, RULES, wordsPage, wordsPages, store.solved, words, ui, startGame, picker | used by: startup, setup actions, toMenu, importText
+// #Layout #Setup | uses: settings (level, boxes, timed, time, hints, freeLetter, betting, loan, sound, volume, missLimit, rateFloor, wordClock, fadeTray, orderLock, suicide, jumble), rulesPage, RULES, wordsPage, wordsPages, store.solved, words, ui, startGame, picker | used by: startup, setup actions, toMenu, importText
 function layoutSetup() {
   const B = [];
   if (fxOpen) { ui.buttons = fxButtons(() => { fxOpen = false; layoutSetup(); markAll(); }); return; }   // #Effects panel open
@@ -1088,10 +1097,11 @@ function layoutSetup() {
     B.push({ x: 1100, y: 850, w: 220, h: 64, label: 'Close', sel: true, act: () => { rulesPage = -1; layoutSetup(); markAll(); } });
     ui.buttons = B; return;
   }
-  const Y = k => 166 + 70 * k, H = 58;                              // rows 70 apart, buttons 58 tall
-  const onOff = (key, y, x0, w) => {
-    B.push({ x: x0, y, w, h: H, label: 'On', sel: settings[key], act: () => { settings[key] = true; layoutSetup(); markAll(); } });
-    B.push({ x: x0 + w + 15, y, w, h: H, label: 'Off', sel: !settings[key], act: () => { settings[key] = false; layoutSetup(); markAll(); } }); };
+  const Y = k => 166 + 70 * k, H = 58;                              // GAME rows 70 apart, buttons 58 tall
+  const RY = k => 166 + 60 * k, RH = 52;                            // RESTRICTORS rows 60 apart, buttons 52 tall (7 switches + Load/Start)
+  const onOff = (key, y, x0, w, h = H) => {
+    B.push({ x: x0, y, w, h, label: 'On', sel: settings[key], act: () => { settings[key] = true; layoutSetup(); markAll(); } });
+    B.push({ x: x0 + w + 15, y, w, h, label: 'Off', sel: !settings[key], act: () => { settings[key] = false; layoutSetup(); markAll(); } }); };
   LEVELS.forEach((L, i) => B.push({ x: 620 + i * 195, y: Y(0), w: 180, h: H, label: LEVEL_NAME[L], sel: settings.level === L,
     act: () => { settings.level = L; layoutSetup(); markAll(); } }));
   B.push({ x: 620, y: Y(1), w: 70, h: H, label: '\u2212', act: () => { settings.boxes = Math.max(1, settings.boxes - 1); layoutSetup(); markAll(); } });
@@ -1106,19 +1116,20 @@ function layoutSetup() {
   onOff('freeLetter', Y(5), 620, 200);
   onOff('betting', Y(6), 620, 200);
   // restrictors: each its own control; stepping below the lowest value turns it Off
-  const step = (key, lo, hi, d, y, fmt) => { B.push({ x: 1545, y, w: 60, h: H, label: '\u2212',
+  const step = (key, lo, hi, d, y, fmt) => { B.push({ x: 1545, y, w: 60, h: RH, label: '\u2212',
       act: () => { const v = settings[key]; settings[key] = v === 0 ? 0 : (v - d < lo ? 0 : v - d); layoutSetup(); markAll(); } });
-    B.push({ x: 1615, y, w: 145, h: H, label: settings[key] ? fmt(settings[key]) : 'Off', kind: 'val', dis: !settings[key] });
-    B.push({ x: 1770, y, w: 60, h: H, label: '+',
+    B.push({ x: 1615, y, w: 145, h: RH, label: settings[key] ? fmt(settings[key]) : 'Off', kind: 'val', dis: !settings[key] });
+    B.push({ x: 1770, y, w: 60, h: RH, label: '+',
       act: () => { const v = settings[key]; settings[key] = v === 0 ? lo : Math.min(hi, v + d); layoutSetup(); markAll(); } }); };
-  step('missLimit', 1, 20, 1, Y(0), v => String(v));
-  step('rateFloor', 50, 95, 5, Y(1), v => v + '%');
-  step('wordClock', 10, 60, 5, Y(2), v => v + ' s');
-  onOff('fadeTray', Y(3), 1545, 135);
-  onOff('orderLock', Y(4), 1545, 135);
-  onOff('suicide', Y(5), 1545, 135);      // RESTRICTORS panel only
-  B.push({ x: 1255, y: Y(6), w: 300, h: H, label: 'Load word list', act: () => { picker.value = ''; picker.click(); } });
-  B.push({ x: 1570, y: Y(6), w: 260, h: H, label: 'Start', sel: true, dis: words[settings.level].length === 0, act: startGame });
+  step('missLimit', 1, 20, 1, RY(0), v => String(v));
+  step('rateFloor', 50, 95, 5, RY(1), v => v + '%');
+  step('wordClock', 10, 60, 5, RY(2), v => v + ' s');
+  onOff('fadeTray', RY(3), 1545, 135, RH);
+  onOff('orderLock', RY(4), 1545, 135, RH);
+  onOff('suicide', RY(5), 1545, 135, RH);      // RESTRICTORS panel only
+  onOff('jumble', RY(6), 1545, 135, RH);       // #Jumble: every right letter scatters the tray
+  B.push({ x: 1255, y: RY(7), w: 300, h: H, label: 'Load word list', act: () => { picker.value = ''; picker.click(); } });
+  B.push({ x: 1570, y: RY(7), w: 260, h: H, label: 'Start', sel: true, dis: words[settings.level].length === 0, act: startGame });
   const ly = TRAY.y + TRAY.h - 140;         // #Loan switch, above the sound row
   B.push({ x: 1000, y: ly, w: 110, h: 56, label: 'On', sel: settings.loan, act: () => { settings.loan = true; layoutSetup(); markAll(); } });
   B.push({ x: 1120, y: ly, w: 110, h: 56, label: 'Off', sel: !settings.loan, act: () => { settings.loan = false; layoutSetup(); markAll(); } });
@@ -1164,7 +1175,7 @@ function layoutOver() {
     { x: 980, y: 600, w: 300, h: 90, label: 'Menu', act: toMenu }];
 }
 // #Layout #Game | uses: game.boxes, game.tiles, BOX_AREA, BOX_CELL_MAX, TRAY | used by: dealBoard
-// Boxes: up to 4 per row, one box size per board (the biggest that fits, capped at BOX_CELL_MAX). Tray: slots fill left to right, then wrap.
+// Boxes: up to 4 per row, one box size per board (the biggest that fits, capped at BOX_CELL_MAX). Tray: slots fill left to right, then wrap; every row centred and the block centred top to bottom.
 function layoutBoard() {
   // Word boxes: every letter box on a board is the same size, the biggest that fits. Each word takes only the width it
   // needs; 1 to 4 words per row are tried (in order, never more than 4) and the layout giving the biggest boxes wins.
@@ -1200,15 +1211,20 @@ function layoutBoard() {
   const n = game.tiles.length, tx = TRAY.x + 24, ty = TRAY.y + 24, tw = TRAY.w - 48, th = TRAY.h - 48, g = 8;
   let s = 80, cols = 1;
   for (; s >= 24; s--) { cols = Math.floor((tw + g) / (s + g)); if (Math.ceil(n / cols) * (s + g) - g <= th) break; }
-  for (let k = 0; k < n; k++) lay.slots.push({ x: tx + (k % cols) * (s + g), y: ty + Math.floor(k / cols) * (s + g), s });
+  const trayRows = Math.ceil(n / cols), y0 = ty + (th - (trayRows * (s + g) - g)) / 2;   // the block of letters sits in the middle of the tray
+  for (let k = 0; k < n; k++) {
+    const r = Math.floor(k / cols), inRow = Math.min(cols, n - r * cols), x0 = tx + (tw - (inRow * (s + g) - g)) / 2;   // each row centred
+    lay.slots.push({ x: Math.round(x0 + (k % cols) * (s + g)), y: Math.round(y0 + r * (s + g)), s });
+  }
 }
 // #Layout #Game | uses: lay | used by: frame (fade redraw)
 // #Layout | uses: lay.slots | used by: onUp
 function slotRect(k) { const s = lay.slots[k]; return { x: s.x, y: s.y, w: s.s, h: s.s }; }
 // #Layout | uses: lay.boxRects | used by: frame, onUp
 function boxDirtyRect(b) { const r = lay.boxRects[b]; return { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 }; }
-// #Layout #Input | uses: lay, drag | used by: hitTile, onDown, frame (glow redraw)
+// #Layout #Input | uses: lay, drag, jumblePose | used by: hitTile, onDown, frame (glow redraw), startJumble
 function tileRect(t) {
+  if (t.where.type === 'tray' && t.jumble) { const q = jumblePose(t, performance.now()); return { x: q.x, y: q.y, w: q.s, h: q.s }; }   // #Jumble: in the air
   if (t.where.type === 'tray') { const s = lay.slots[t.home]; return { x: s.x, y: s.y, w: s.s, h: s.s }; }
   if (t.where.type === 'cell') { const c = lay.cells[t.where.b][t.where.i]; return { x: c.x + 3, y: c.y + 3, w: c.s - 6, h: c.s - 6 }; }
   if (t.where.type === 'drag' && drag) return { x: drag.x, y: drag.y, w: drag.s, h: drag.s };
@@ -1278,7 +1294,7 @@ function hitTile(p) {
   }
   return null;
 }
-// #Input | uses: toLogical, hitTile, tileRect, game, ensureAudio, dropTarget, cellGlowRect, markDirty | used by: stage/flat pointerdown
+// #Input #Jumble | uses: toLogical, hitTile, tileRect, game, ensureAudio, dropTarget, cellGlowRect, markDirty, tiles' jumble, game.chips, saveChips, spawnChips | used by: stage/flat pointerdown
 function onDown(e) {
   if (game.screen !== 'play' || game.over || game.perfOpen || drag) return;
   const p = toLogical(e);
@@ -1289,6 +1305,14 @@ function onDown(e) {
   ensureAudio();
   watchTouch();                           // #Stopwatch: the first letter picked up starts the board (and game) clock
   const r = tileRect(t);
+  if (t.jumble) {                                       // #Jumble: caught in the air
+    const now = performance.now();
+    if (now >= t.jumble.at) {                             // really flying (launched, not yet landed): hidden bonus, not in the rules
+      game.chips++; saveChips(); spawnChips('in', 1, r.x + r.w / 2, r.y + r.h / 2);
+      console.log(`[WordGame] Caught "${t.ch}" mid-air: +1 chip, chips now ${game.chips}`);
+    }
+    if (t.jumble.last) markDirty(t.jumble.last); t.jumble = null;
+  }
   if (t.where.type === 'cell') game.boxes[t.where.b].cells[t.where.i] = null;   // lifted out of a bet word
   drag = { id: t.id, offx: p.x - r.x, offy: p.y - r.y, x: r.x, y: r.y, s: r.w, target: null,
     grow: 0, at: performance.now() };
@@ -1325,7 +1349,7 @@ function onMove(e) {
   const cv = mode === 'gl' ? stage : flat;
   cv.style.cursor = drag ? 'grabbing' : (p.ok && (hitButton(p) || (game.screen === 'play' && !game.over && hitTile(p)))) ? 'pointer' : 'default';
 }
-// #Input #Game #Settle #Render | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, settings.suicide, SUICIDE_COST, saveChips, spawnChips, sfx, startSettle, FALL_MS, markDirty, boxDirtyRect, BOTTOM_ROW, lay, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
+// #Input #Game #Settle #Render | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, settings.suicide, SUICIDE_COST, saveChips, spawnChips, sfx, startSettle, FALL_MS, markDirty, boxDirtyRect, BOTTOM_ROW, lay, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick, settings.jumble, isHintBox, startJumble | used by: pointerup / pointercancel
 // Drop rules: right letter on an empty cell = locks in for good and glows red hot (glowAt);
 // wrong letter, a filled cell, or anywhere else = straight back to its home spot in the tray.
 // #Bet word: any letter stays where dropped (a filled bet cell sends its old letter back to the tray).
@@ -1359,6 +1383,7 @@ function onUp(e) {
     if (box.firstAt == null) box.firstAt = gameNow();   // a word's time runs from its first locked letter
     game.chips++; saveChips();                          // #Bet: every right letter earns a chip (every game), saved at once
     { const cc = lay.cells[c.b][c.i]; spawnChips('in', 1, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: one flies to CHIPS
+    if (settings.jumble && !isHintBox(c.b, c.i)) startJumble('right letter');   // #Jumble restrictor (not the hint box)
   } else {
     if (c && box.cells[c.i] == null) {                // wrong letter on an empty cell = miss
       game.perf.misses++; game.perf.streak = 0; sfx('thunk', { delay: FALL_MS / 1000 });
@@ -1499,7 +1524,7 @@ function toMenu() {
   flyChips.length = 0;
   layoutSetup(); markAll();
 }
-// #Core #Game | uses: SHOW, showT, bulbStrips, flyChips, stepChips, drag, DROP_GLOW_MS, FLARE_*, needPresent, cellGlowRect, game, game.perfOpen, settings, wordClockLeft, STATUS, trayBlank, TRAY, lay.cells, boxes' hintIdx/hintAt, HINT_LIT_MS, HINT_FADE_MS, tiles' glowAt, GLOW_MS, tileRect, endGame, dealBoard, layoutPlay, markDirty, boxDirtyRect, render | used by: requestAnimationFrame
+// #Core #Game | uses: SHOW, showT, bulbStrips, flyChips, stepChips, drag, DROP_GLOW_MS, FLARE_*, needPresent, cellGlowRect, game, game.perfOpen, settings, wordClockLeft, STATUS, trayBlank, TRAY, lay.cells, boxes' hintIdx/hintAt, HINT_LIT_MS, HINT_FADE_MS, tiles' glowAt, GLOW_MS, tileRect, endGame, dealBoard, layoutPlay, markDirty, boxDirtyRect, render, stepSettle, stepJumble, stepShowgirl | used by: requestAnimationFrame
 function frame() {
   const now = performance.now();
   if (game.screen === 'play' && !game.over) {
@@ -1542,7 +1567,7 @@ function frame() {
     if (showT(now) == null) SHOW.kind = null;
     for (const r of bulbStrips()) markDirty(r);
   }
-  if (game.screen === 'play') { stepSettle(now); stepShowgirl(now); }
+  if (game.screen === 'play') { stepSettle(now); stepJumble(now); stepShowgirl(now); }
   stepHover(now);                        // #Reels: hover spin (also stops it when leaving play)
   if (game.screen === 'play') stepWatch();   // #Stopwatch: redraw the display each tenth of a second   // #Settle: letters falling in / rattling / flying home
   if (flyChips.length || performance.now() - chipsFlashAt < CHIP_FLASH_MS + 50) stepChips(now);   // #Chips in flight
@@ -1773,7 +1798,7 @@ function drawSettling(T) {
   const now = performance.now();
   for (const t of game.tiles) if (t.anim && t.anim.kind === 'reject' && t.anim.last && inView(t.anim.last.x, t.anim.last.y, t.anim.last.w, t.anim.last.h)) drawPosed(T, t, settlePose(t.anim, now), 0);
 }
-// #Settle #Core | uses: game.tiles, game.boxes, lay, settlePose, markDirty, SETTLE_MS, FALL_MS, BACK_MS | used by: frame
+// #Settle #Core | uses: game.tiles, game.boxes, lay, settlePose, markDirty, SETTLE_MS, FALL_MS, BACK_MS | used by: frame (a.home is cleared by startJumble: a wrong letter flies to its new spot)
 // Redraws only where moving letters were and are; ends each animation when it is done.
 function stepSettle(now) {
   for (const t of game.tiles) {
@@ -1787,6 +1812,82 @@ function stepSettle(now) {
     if (a.last) markDirty(a.last);
     markDirty(r); a.last = r;
     if (now - a.at >= SETTLE_MS + (a.kind === 'reject' ? BACK_MS : 0)) { t.anim = null; markDirty(r); }
+  }
+}
+
+// --------------------------------------------------------------- #Jumble (restrictor: every right letter scatters the tray)
+// #Jumble | uses: settings.hints, game.betPhase, game.boxes (hintIdx) | used by: onUp, buyLetter
+// The hint box: the cell that shows a word's ghost hint letter (Hints on, not during the betting phase). No jumble there.
+function isHintBox(b, i) { return settings.hints && !game.betPhase && game.boxes[b].hintIdx === i; }
+// #Jumble | uses: game.tiles, game.boxes, lay.slots, shuffle, tileRect, fx.jumble, JUMBLE, TRAY, markDirty | used by: onUp, buyLetter, endBetPhase
+// Gives every letter in the tray a new spot (never the one it had, when that can be done), using empty spots too.
+// Letters that can still come back to the tray (held, or in a bet word) keep their spots; locked letters take what is left.
+// Jumble flight on: each letter jumps from where it is now, spinning, and lands in its new spot. Off: it is just there.
+function startJumble(why) {
+  const now = performance.now(), tiles = game.tiles;
+  const movers = tiles.filter(t => t.where.type === 'tray');
+  if (!movers.length) return;
+  const keepT = tiles.filter(t => t.where.type === 'drag' || (t.where.type === 'cell' && game.boxes[t.where.b].bet));
+  const keep = new Set(keepT.map(t => t.home));
+  const free = lay.slots.map((_, k) => k).filter(k => !keep.has(k));
+  let pick = null, tries = 0;
+  for (; tries < 60; tries++) { pick = shuffle(free.slice()).slice(0, movers.length); if (movers.every((t, k) => pick[k] !== t.home)) break; }
+  const from = movers.map(t => tileRect(t));            // where each letter is right now (spot, or mid-air)
+  const rest = free.filter(k => !pick.includes(k));
+  movers.forEach((t, k) => { t.home = pick[k]; });
+  tiles.filter(t => !movers.includes(t) && !keepT.includes(t)).forEach((t, k) => { t.home = rest[k]; });   // locked letters: spots never used again
+  const homes = new Set(tiles.map(t => t.home));
+  if (homes.size !== tiles.length) console.error(`[WordGame] Jumble (${why}): ${tiles.length} letters but only ${homes.size} different spots`);
+  movers.forEach((t, k) => {
+    if (t.anim) { t.anim.home = null; return; }          // #Settle: a wrong letter still on its way back goes to its new spot
+    const old = t.jumble; if (old && old.last) markDirty(old.last);
+    if (!fx.jumble) { t.jumble = null; return; }
+    const delay = Math.random() * JUMBLE.LAUNCH_MS;
+    const n = ([a, b]) => (a + Math.floor(Math.random() * (b - a + 1))) * (Math.random() < 0.5 ? 1 : -1);   // whole turns, either way round
+    t.jumble = { at: now + delay, ms: JUMBLE.MS - delay, from: { x: from[k].x, y: from[k].y, s: from[k].w },
+      up: JUMBLE.UP_MIN + Math.random() * (JUMBLE.UP_MAX - JUMBLE.UP_MIN), flip: n(JUMBLE.FLIP), turn: n(JUMBLE.TURN), spin: n(JUMBLE.SPIN), last: null };
+  });
+  markDirty(TRAY);
+  console.log(`[WordGame] Jumble (${why}): ${movers.length} letters to new spots${tries >= 60 ? ' (some had to keep their spot)' : ''}`);
+}
+// #Jumble | uses: lay.slots | used by: tileRect, drawJumble, stepJumble
+// Where a flying letter is now: eased from where it jumped to its new spot, up and over in an arc, a little bigger at the top,
+// turning on all three axes: ax = end over end, ay = side to side, az = flat (whole turns each, so it lands face up and square).
+function jumblePose(t, now) {
+  const j = t.jumble, p = Math.max(0, Math.min(1, (now - j.at) / j.ms)), e = p * p * (3 - 2 * p), h = lay.slots[t.home], f = j.from;
+  return { p, x: f.x + (h.x - f.x) * e, y: f.y + (h.y - f.y) * e - j.up * Math.sin(Math.PI * p), s: f.s + (h.s - f.s) * e,
+    ax: e * j.flip * 2 * Math.PI, ay: e * j.turn * 2 * Math.PI, az: e * j.spin * 2 * Math.PI, grow: 1 + 0.3 * Math.sin(Math.PI * p), lift: 0.6 * Math.sin(Math.PI * p) };
+}
+// #Jumble | uses: nothing | used by: drawJumble, stepJumble
+function jumbleRect(q) { const S = q.s * q.grow * 1.42, pad = q.s * 0.2 + 4, cx = q.x + q.s / 2, cy = q.y + q.s / 2;
+  return { x: cx - S / 2 - pad, y: cy - S / 2 - pad, w: S + 2 * pad, h: S + 2 * pad }; }
+// #Jumble #Draw | uses: game.tiles, jumblePose, jumbleRect, trayBlank, drawTile | used by: drawScene
+// Flying letters: a flat tile seen turned on all three axes, drawn as a squeeze across (side to side turn) and down
+// (end over end), then turned flat; the same on colour, height and metal maps so the 3D light follows.
+// The back of a tile is blank. Fading tray on: blank both sides.
+function drawJumble(T) {
+  const now = performance.now(), blank = trayBlank();
+  for (const t of game.tiles) {
+    if (!t.jumble || t.where.type !== 'tray') continue;
+    const q = jumblePose(t, now), r = jumbleRect(q);
+    if (!inView(r.x, r.y, r.w, r.h)) continue;
+    const S = q.s * q.grow, cx = q.x + q.s / 2, cy = q.y + q.s / 2, sx = Math.cos(q.ay), sy = Math.cos(q.ax);
+    for (const k of ['col', 'hgt', 'mr']) { const x = T[k]; x.save(); x.translate(cx, cy); x.rotate(q.az);
+      x.scale(Math.max(0.06, Math.abs(sx)), Math.max(0.06, Math.abs(sy))); x.translate(-cx, -cy); }
+    drawTile(T, cx - S / 2, cy - S / 2, S, blank || sx * sy < 0 ? '' : t.ch, q.lift);   // face away from us = its blank back
+    for (const k of ['col', 'hgt', 'mr']) T[k].restore();
+  }
+}
+// #Jumble #Core | uses: game.tiles, jumblePose, jumbleRect, slotRect, markDirty, sfx | used by: frame
+// Redraws only where flying letters were and are; each one clacks as it lands.
+function stepJumble(now) {
+  for (const t of game.tiles) {
+    const j = t.jumble; if (!j) continue;
+    if (j.last) markDirty(j.last);
+    if (t.where.type !== 'tray') { t.jumble = null; continue; }
+    const q = jumblePose(t, now), r = jumbleRect(q);
+    markDirty(r); j.last = r;
+    if (q.p >= 1) { t.jumble = null; markDirty(slotRect(t.home)); sfx('clack'); }
   }
 }
 
@@ -2150,9 +2251,9 @@ function setFx(key, on) {
 function fxButtons(close) {
   const B = [], relayout = () => (game.screen === 'setup' ? layoutSetup() : layoutPlay());
   FX_LIST.forEach(([k], i) => {
-    const y = 270 + i * 46, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
-    B.push({ x: 1080, y, w: 110, h: 42, label: 'On', sel: fx[k] && !stuck, dis: stuck, act: () => { setFx(k, true); relayout(); } });
-    B.push({ x: 1200, y, w: 110, h: 42, label: 'Off', sel: !fx[k] || stuck, dis: stuck, act: () => { setFx(k, false); relayout(); } });
+    const y = 270 + i * 42, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
+    B.push({ x: 1080, y, w: 110, h: 38, label: 'On', sel: fx[k] && !stuck, dis: stuck, act: () => { setFx(k, true); relayout(); } });
+    B.push({ x: 1200, y, w: 110, h: 38, label: 'Off', sel: !fx[k] || stuck, dis: stuck, act: () => { setFx(k, false); relayout(); } });
   });
   B.push({ x: 810, y: 822, w: 300, h: 66, label: 'Close', sel: true, act: close });
   return B;
@@ -2163,7 +2264,7 @@ function drawFx(T) {
   drawFrame(T, 520, 165, 880, 745);
   textAll(T, 'EFFECTS', W / 2, 218, font(40, true), PAL.brassText, null, 'center', 5);
   textAll(T, 'Switch effects off to make the game lighter on your computer.', W / 2, 260, font(20), PAL.soft, null);
-  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 270 + i * 46 + 22, font(24, true), PAL.brassText, null, 'left', 2));
+  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 270 + i * 42 + 20, font(24, true), PAL.brassText, null, 'left', 2));
   for (const b of ui.buttons) drawButton(T, b);
 }
 
@@ -2254,7 +2355,7 @@ function toggleBet(b) {
   console.log(`[WordGame] ${game.betMsg} (chips ${game.chips})`);
   layoutPlay(); markAll();
 }
-// #Bet | uses: game, settings (suicide), BET_WIN, WRONG_COST, SUICIDE_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
+// #Bet #Jumble | uses: game, settings (suicide, jumble), startJumble, BET_WIN, WRONG_COST, SUICIDE_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
 // The reveal: ends the one-time betting phase for this game (lights gone, hints back, can't be switched on again).
 // Whole words only. A bet word spelled entirely right = +5 chips plus 1 per letter, locked in and solved.
 // Anything less is a loss: no payout at all, each wrong letter or empty cell costs 2 chips, and EVERY letter in
@@ -2294,6 +2395,7 @@ function endBetPhase() {
     console.log(`[WordGame] Reveal word ${b + 1} "${bx.word}": ${right} right, ${wrong} wrong -> ${wrong ? 'LOST, all letters back to the tray' : 'WON'}`);
   });
   game.chips += gain - loss; saveChips();
+  if (won && settings.jumble) startJumble('bet won');   // #Jumble restrictor: one jumble for the reveal, after lost letters are back in the tray
   game.betMsg = `Reveal: ${won} won, ${lost} lost  (+${gain} / −${loss} chips)`;
   console.log(`[WordGame] ${game.betMsg}; chips now ${game.chips}`);
   startShow('letter');
@@ -2303,7 +2405,7 @@ function endBetPhase() {
   if (!game.over) layoutPlay();
   markAll();
 }
-// #Bet | uses: game, BUY_COST, saveChips, openBox, spawnChips, lay.cells, checkBox, layoutPlay, markAll | used by: BUY LETTER button
+// #Bet #Jumble | uses: game, BUY_COST, saveChips, openBox, spawnChips, lay.cells, checkBox, layoutPlay, markAll, settings.jumble, isHintBox, startJumble | used by: BUY LETTER button
 // Spends 10 chips to place one correct letter (never into a bet word). Can't be bought on credit.
 function buyLetter() {
   if (game.chips < BUY_COST) return;
@@ -2322,6 +2424,7 @@ function buyLetter() {
   game.chips -= BUY_COST; saveChips();
   { const cc = lay.cells[b][i]; spawnChips('out', BUY_COST, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: pay for it
   game.betMsg = `Bought a letter (−${BUY_COST} chips)`;
+  if (settings.jumble && !isHintBox(b, i)) startJumble('bought letter');   // #Jumble restrictor (not the hint box)
   console.log(`[WordGame] Bought "${t.ch}" for word ${b + 1}, cell ${i + 1}; chips now ${game.chips}`);
   checkBox(b);
   if (!game.over) layoutPlay();
@@ -2409,6 +2512,7 @@ const RULES = [
     'Fading tray: 10 seconds after each board is dealt, the letters in the tray go blank. Remember where they are. Picking one up shows it.',
     'Order lock: words must be solved in order, left to right, top to bottom. Words that are not open yet are dimmed and take no letters. Free and bought letters go into the open word.',
     'Suicide: every miss costs 1 chip, on top of anything else. At the betting reveal, each wrong letter or empty box is a miss too. Chips can go below zero.',
+    'Jumble: every right letter, bought ones too, throws the tray letters in the air and they land in new spots. Not in the hint box. Catch one in the air if you can.',
     'Pausing with PERF or LOAN also pauses the word clock and the fading tray.' ] },
   { title: 'BETTING', lines: [
     'Turn Betting on at the setup screen. Each game then opens with a one-time betting phase: the BETTING switch on the bottom row is lit. No chips, or no bets? Just click it and play on.',
@@ -2436,7 +2540,7 @@ const RULES = [
     'Slot-machine reels off: a solved word shows its smileys at once, without spinning.',
     'Frowny reels off: the frown appears at once, without spinning.',
     'Hover reels off: boxes do not spin under a held letter.',
-    'Showgirl pop-up off: she does not appear.',
+    'Showgirl pop-up off: she does not appear. Jumble flight off: the letters swap spots at once.',
     '3D look off: the game is shown flat. This saves the most.' ] },
   { title: 'LOANS', lines: [
     'Turn LOAN on at the bottom of the setup screen. A LOAN button then appears on the bottom row during play.',
