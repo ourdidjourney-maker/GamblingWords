@@ -502,11 +502,13 @@ function goFlat(why) {
   notice.style.display = 'block';
   setView('flat');
 }
-// #Render #Fallback #Effects | uses: stage, flat, resize, markAll, glLost | used by: goFlat, applyFx (3D look switch), startup
+// #Render #Fallback #Effects | uses: stage, flat, resize, markAll, glLost, drawCabinet, SC | used by: goFlat, applyFx (3D look switch), startup
 // Shows the 3D view or the flat one. The 3D view only comes back if it never failed.
 function setView(m) {
   if (m === 'gl' && (glLost || !gl)) m = 'flat';
+  const changed = mode !== m;
   mode = m;
+  if (changed) drawCabinet(SC);           // the cabinet differs between views (corner fans in 3D only)
   stage.style.display = m === 'gl' ? 'block' : 'none';
   flat.style.display = m === 'gl' ? 'none' : 'block';
   resize(); markAll();
@@ -619,7 +621,7 @@ function drawFrame(T, x, y, w, h, bezel) {
 }
 
 // --------------------------------------------------------------- #Draw scene parts
-// #Draw | uses: fillAll, bevelRect, brass, strokeAll, drawFrame, drawFan, MARQUEE, TRAY, PAL | used by: startup (into SC, once)
+// #Draw | uses: fillAll, bevelRect, brass, strokeAll, drawFrame, drawFan, mode, MARQUEE, TRAY, PAL | used by: startup, setView (into SC, again when the view changes)
 // Art Deco cabinet: brass outer trim, black lacquer body, double pinstripe, corner fans, bulb-lit marquee.
 function drawCabinet(T) {
   fillAll(T, 0, 0, W, H, 0, '#050405', 0.2, 0, 0.9);
@@ -629,8 +631,7 @@ function drawCabinet(T) {
   bevelRect(T, 38, 38, W - 76, H - 76, 30, 10, 0.72, 0.5, lac, 0, 0.14);
   const br = brass(T, 38, H - 38);
   for (const ins of [12, 20]) strokeAll(T, c => rrPath(c, 38 + ins, 38 + ins, W - 76 - 2 * ins, H - 76 - 2 * ins, 24), ins === 12 ? 2.5 : 1.2, br, 0.56, 1, 0.3);
-  drawFan(T, 64, 142, 1);
-  drawFan(T, W - 64, 142, -1);
+  if (mode === 'gl') { drawFan(T, 64, 142, 1); drawFan(T, W - 64, 142, -1); }   // corner fans: 3D look only (they break up in the flat view)
   drawFrame(T, MARQUEE.x, MARQUEE.y, MARQUEE.w, MARQUEE.h, 16);
   bevelRect(T, 80, 652, 1760, 10, 5, 4, 0.5, 0.64, brass(T, 652, 662), 1, 0.3);
   T.col.save(); for (const k of ['col', 'hgt', 'mr']) {                    // centre diamond on the divider
