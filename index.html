@@ -43,7 +43,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Sound    sound effects made in code (no files); starts on first click
      #Chips    flying 3D poker chips (show only, never changes the count)
      #Settle   letter drop: falls into the slot, clinks on its corners and settles in 1 s; a wrong letter then flies home
-     #Loan     loans: LOAN switch at setup, LOAN button + panel in play, 10% interest per new game while owed
+     #Loan     loans: LOAN switch at setup, LOAN button + panel in play, borrow as often as wanted, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
      #Show     marquee light show: bulbs + the light they throw (shader uFlash)
      #Perf     personal progress: saved in this browser, PERF panel, encouraging lines
@@ -1209,7 +1209,7 @@ function startGame() {
     perf: newPerf(), perfOpen: false, chips: store.chips || 0, betMsg: '', betPhase: settings.betting });   // chips come from the saved bank; #Bet: one-time opening phase
   flyChips.length = 0;
   game.betMsg = `Chips carried over: ${game.chips}`;   // provenance: what this game started with, on screen
-  game.loanTaken = false; game.loanOpen = false;
+  game.loanOpen = false;
   if (store.owed > 0) {                                  // #Loan: still owed from an earlier game -> interest
     const add = Math.max(LOAN_MIN_INTEREST, Math.ceil(store.owed * LOAN_RATE));
     store.owed += add; saveStore();
@@ -1560,9 +1560,9 @@ function stepSettle(now) {
 
 // --------------------------------------------------------------- #Loan (switched on at setup; LOAN button during play)
 const LOAN_RATE = 0.10, LOAN_MIN_INTEREST = 1;   // interest added at each new game while anything is still owed
-// #Loan | uses: game.chips, game.loanTaken | used by: openLoan, loanButtons, drawLoan
-// Borrow up to your chip total; in debt, up to the size of the debt; nothing at 0. One loan per game.
-function loanMax() { return game.loanTaken ? 0 : Math.abs(game.chips); }
+// #Loan | uses: game.chips | used by: openLoan, loanButtons, drawLoan, takeLoan
+// Each loan: up to your chip total; in debt, up to the size of the debt; nothing at 0. As many loans as wanted.
+function loanMax() { return Math.abs(game.chips); }
 // #Loan | uses: store.owed, game.chips | used by: openLoan, loanButtons, drawLoan
 function payMax() { return Math.max(0, Math.min(store.owed, game.chips)); }
 // #Loan #Input | uses: game, drag, loanMax, payMax, layoutPlay, markAll | used by: LOAN button
@@ -1579,11 +1579,11 @@ function closeLoan() { game.loanOpen = false; closePerf(); }
 function takeLoan() {
   const amt = Math.min(game.loanAmt, loanMax());
   if (amt <= 0) return;
-  game.chips += amt; store.owed += amt; game.loanTaken = true;
+  game.chips += amt; store.owed += amt;
   saveChips(); spawnChips('in', amt, W / 2, 320);
   game.betMsg = `Loan: +${amt} chips`;
   console.log(`[WordGame] Loan taken: ${amt}; chips ${game.chips}, owed ${store.owed}`);
-  game.loanAmt = 0; game.payAmt = payMax(); layoutPlay(); markAll();
+  game.loanAmt = loanMax(); game.payAmt = payMax(); layoutPlay(); markAll();
 }
 // #Loan | uses: game, store, payMax, saveChips, spawnChips, layoutPlay, markAll | used by: PAY button
 function payLoan() {
@@ -1617,8 +1617,7 @@ function drawLoan(T) {
   textAll(T, 'LOANS', W / 2, 295, font(40, true), PAL.brassText, null, 'center', 5);
   textAll(T, `Chips: ${game.chips}   ·   Owed: ${store.owed}`, W / 2, 350, font(26, true), game.chips < 0 ? PAL.bad : PAL.cream, null);
   const lm = loanMax(), pm = payMax();
-  const why = game.loanTaken ? 'One loan per game: you have already borrowed this game.'
-    : lm ? `Borrow up to ${lm} chips` : 'With 0 chips you cannot borrow.';
+  const why = lm ? `Borrow up to ${lm} chips` : 'With 0 chips you cannot borrow.';
   textAll(T, why, W / 2, 425, font(22), lm ? PAL.soft : PAL.amber, null);
   textAll(T, store.owed ? (pm ? `Pay back up to ${pm} chips` : 'You need chips to pay back.') : 'Nothing owed.', W / 2, 565, font(22), pm ? PAL.soft : PAL.brassDim, null);
   textAll(T, 'Anything still owed when a new game starts grows by 10%.', W / 2, 676, font(18), PAL.brassDim, null);
@@ -1815,7 +1814,7 @@ const RULES = [
     'Turn LOAN on at the bottom of the setup screen. A LOAN button then appears on the bottom row during play.',
     'LOAN pauses the game and opens the loans panel. Choose an amount with \u2212 and +, then TAKE.',
     'With chips, you can borrow up to your chip total. In debt, you can borrow up to the size of your debt. With 0 chips you cannot borrow.',
-    'One loan per game. What you owe shows at the bottom as Owed.',
+    'Take out as many loans as you like. What you owe shows at the bottom as Owed.',
     'Pay back in the same panel with \u2212, + and PAY, up to what you owe or the chips you have.',
     'Anything still owed when a new game starts grows by 10% (at least 1 chip), every game until it is paid off. Switching LOAN off does not stop it.' ] },
   { title: 'YOUR PROGRESS', lines: [
