@@ -43,8 +43,14 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Sound    sound effects made in code (no files); starts on first click
      #Chips    flying 3D poker chips (show only, never changes the count)
      #Settle   letter drop: falls into the slot, clinks on its corners and settles in 1 s; a wrong letter then flies home
-     #Reels    solved word: cells spin like slot-machine reels, left to right, and land on smileys; REEL timer block
+     #Reels    the box under a held letter spins until it is let go, then coasts to a stop if the letter moves on;
+               an empty box stops on ? (on a hint box a ? or a frown spins back to the hint letter after 5 s);
+               a box hit by a wrong letter spins and lands on a frown until the right letter goes in;
+               solved word: cells spin like slot-machine reels, left to right, and land on smileys; REEL timer block
      #Showgirl pop-up window over the tray: her clip plays once (5 s, with sound) on every solved word; SHOWGIRL settings block
+     #Stopwatch green VFD board clock under the score strip; starts at the first letter picked up; Watch button shows/hides it;
+               board and game times saved (store.boardTimes, store.timePlayed) and shown in PERF and on Game Over
+     #Reset    setup screen: Reset all asks first, then erases every saved value (progress, words, chips, loans, stopwatch, effects)
      #Effects  EFFECTS panel (setup, and PERF during play): 8 effects switched on/off, saved in the browser
      #Loan     loans: LOAN switch at setup, LOAN button + panel in play, borrow as often as wanted, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
@@ -75,9 +81,15 @@ const REEL = {
   STAGGER_MS: 400,      // how much later each next cell (left to right) starts
   SYMBOL_MS: 70,        // how long one symbol takes to pass at full speed (smaller = faster spin)
   NEXT_BOARD_MS: 600,   // pause after the round's last reel lands before the next board is dealt
-  TICK_GAP_MS: 40 };    // the spinning tick plays at most this often (all reels together)
+  TICK_GAP_MS: 40,      // the spinning tick plays at most this often (all reels together)
+  COAST_MS: 900,        // a box a held letter moved off slows from full speed to a stop over this long
+  ASK_HINT_MS: 5000,    // a ? or a frown on a word's hint box stays this long, then spins back to the hint letter
+  HINT_BACK_MS: 2500,   // that spin back to the hint: how long, most of it a long slow-down
+  HINT_BACK_SYMBOL_MS: 40 };   // ...and how fast it starts (one symbol every this many ms; normal spin is SYMBOL_MS)
 const REEL_SYMBOLS = ['\u{1F352}', '\u{1F34B}', '\u{1F514}', '\u2B50', '\u{1F48E}', '\u{1F340}', '\u{1F349}', '\u{1F3B2}', '\u{1F4B0}', '\u{1F347}', '\u{1F3B0}', '\u{1F34A}'];
 const REEL_LAND = '\u{1F600}';         // every cell lands on this smiley
+const REEL_FROWN = '\u{1F641}';        // a box hit by a wrong letter spins and lands on this frown
+const REEL_ASK = '\u2753';             // an empty box the pointer or a letter passed over (without a drop) lands on this
 const EMOJI_FF = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
 const GLOW_MS = 4000;                // a locked-in letter cools from red hot to ivory over this long
 const HINT_LIT_MS = 20000;           // hovered word's hint letter stays fully lit this long
@@ -85,7 +97,9 @@ const HINT_FADE_MS = 10000;          // then fades out over this long (30 s tota
 const LEVELS = ['easy', 'medium', 'hard'];
 const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const MULT = { easy: 1, medium: 2, hard: 3 };
-const BOX_AREA = { x: 80, y: 150, w: 1760, h: 490 };
+const BOX_AREA = { x: 80, y: 176, w: 1760, h: 464 };   // starts below the stopwatch display
+const WATCH = { x: W / 2 - 170, y: 124, w: 340, h: 46 };   // #Stopwatch display, centred under the score strip
+const BOX_CELL_MAX = 128;             // #Layout: biggest a letter box can get (few or short words); boxes shrink to fit more words
 const TRAY = { x: 80, y: 680, w: 1760, h: 290 };
 const MARQUEE = { x: 260, y: 40, w: 1400, h: 80 };   // corners either side hold the deco fans
 
@@ -106,8 +120,9 @@ const RATIO = { x: 80, y: 978, w: 620, h: 58 };     // hits/misses window during
 const CHIPS = { x: 940, y: 978, w: 200, h: 58 };
 // #Effects: each one can be switched off in the EFFECTS panel to lighten the load on the computer
 const FX_LIST = [['show', 'Marquee light show'], ['flare', 'Lens flare'], ['dirt', 'Lens dust'], ['held', 'Held letter light'],
-  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['showgirl', 'Showgirl pop-up'], ['threeD', '3D look']];
+  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['frowns', 'Frowny reels'], ['hover', 'Hover reels'], ['showgirl', 'Showgirl pop-up'], ['threeD', '3D look']];
 let fxOpen = false;                  // #Effects panel open over the setup screen
+let resetOpen = false;               // #Reset: the 'Reset everything?' panel is open over the setup screen
 let glLost = false;                  // the 3D view failed or stopped: the 3D look cannot be switched back on
 const BOTTOM_ROW = { x: 70, y: 968, w: 1780, h: 80 };   // #Render: the whole bottom row during play (windows + buttons)    // #Bet chips window (Betting mode only)
 const BUY_COST = 10, BET_WIN = 5, WRONG_COST = 2;   // #Bet: chips to buy a letter, paid per won bet word, lost per wrong bet letter
@@ -796,7 +811,7 @@ function drawSetup(T) {
   const f = font(28, true), f2 = font(26, true), c = PAL.brassText, ry = k => 166 + 70 * k + 29;   // rows 70 apart
   ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK', 'SUICIDE'].forEach((t, k) => textAll(T, t, 1255, ry(k), f2, c, null, 'left', 2));
   ['DIFFICULTY', 'WORD BOXES', 'TIMER', 'TIME LIMIT', 'HINTS', 'FREE LETTER', 'BETTING'].forEach((t, k) => textAll(T, t, 150, ry(k), f, c, null, 'left', 3));
-  const over = rulesPage >= 0 || wordsPage >= 0 || fxOpen;   // a panel covers the setup screen
+  const over = rulesPage >= 0 || wordsPage >= 0 || fxOpen || resetOpen;   // a panel covers the setup screen
   if (!over) for (const b of ui.buttons) drawButton(T, b);
   drawReport(T);
   if (!over) textAll(T, 'SOUND', 860, TRAY.y + TRAY.h - 48, font(26, true), PAL.brassText, null, 'left', 3);
@@ -804,6 +819,7 @@ function drawSetup(T) {
   if (rulesPage >= 0) drawRules(T);
   if (wordsPage >= 0) drawWordsPanel(T);
   if (fxOpen) drawFx(T);
+  if (resetOpen) drawReset(T);
 }
 // #Draw #Import | uses: importLines, words, settings, textAll, font, PAL | used by: drawSetup
 // The import report lives in the tray window of the setup screen.
@@ -836,7 +852,7 @@ function openBox() {
 }
 // #Game | uses: settings.fadeTray, game.boardAt, gameNow, FADE_TRAY_MS | used by: drawTray, frame
 function trayBlank() { return settings.fadeTray && !!game.perf && gameNow() - game.boardAt >= FADE_TRAY_MS; }
-// #Draw #Game | uses: game.boxes, game.tiles, lay, bevelRect, brass, PAL, drawTile, drawPosed, reelCell, drawReel, settlePose, tileHeat, openBox, game.betPhase, betLight, gray, mrStyle, rrPath, drag.target, dropGlowLevel | used by: drawScene
+// #Draw #Game | uses: game.boxes, game.tiles, lay, bevelRect, brass, PAL, drawTile, drawPosed, reelCell, frownCell, REEL_FROWN, drawReel, hover, REEL, settlePose, tileHeat, openBox, game.betPhase, betLight, gray, mrStyle, rrPath, drag.target, dropGlowLevel | used by: drawScene
 function drawBoxes(T) {
   const now = performance.now(), open = openBox();
   game.boxes.forEach((bx, b) => {
@@ -846,15 +862,16 @@ function drawBoxes(T) {
     lay.cells[b].forEach((c, i) => {
       bevelRect(T, c.x, c.y, c.s, c.s, 5, 5, 0.7, 0.32, PAL.glass, 0, 0.08);
       const id = bx.cells[i];
-      if (drag && drag.target && drag.target.b === b && drag.target.i === i) {   // drop slot lights up from inside
-        const a = dropGlowLevel();
-        for (const k of ['col', 'mr']) {
-          const x = T[k]; x.globalAlpha = a; rrPath(x, c.x + 4, c.y + 4, c.s - 8, c.s - 8, 4);
-          x.fillStyle = k === 'col' ? '#ffcf70' : mrStyle(0, 0.25, 0.95); x.fill(); x.globalAlpha = 1;
-        }
+      if (hover.b === b && hover.i === i) {   // #Reels: the box under the pointer (or under a held letter) spins
+        drawReel(T, c, bx, i, { state: 'spin', p: (now - hover.at) / REEL.SYMBOL_MS, n: Infinity }); return;
       }
+      const co = fx.hover ? coastState(bx, i, now) : null;   // #Reels: left a moment ago, slowing to a stop
+      if (co) { drawReel(T, c, bx, i, co.rs, co.land, co.letter); return; }
+      if (fx.hover && bx.ask[i] && id == null) { drawReel(T, c, bx, i, { state: 'done' }, REEL_ASK); return; }   // stopped on ?
       const rs = bx.done ? reelCell(bx, i, now) : null;   // #Reels: a solved word's cells spin and land on a smiley
       if (rs && rs.state !== 'letter') { drawReel(T, c, bx, i, rs); return; }
+      const fr = id == null && !bx.done ? frownCell(bx, i, now) : null;   // #Reels: a wrong letter left this box spinning to a frown
+      if (fr && fr.state !== 'letter') { drawReel(T, c, bx, i, fr, REEL_FROWN); return; }
       if (id != null) { const tt = game.tiles[id];
         if (tt.anim) drawPosed(T, tt, settlePose(tt.anim, now), tileHeat(tt, now));   // #Settle: still clinking into place
         else drawTile(T, c.x + 3, c.y + 3, c.s - 6, tt.ch, 0, tileHeat(tt, now)); }
@@ -895,6 +912,9 @@ function drawHint(T) {
   const now = performance.now();
   game.boxes.forEach((bx, b) => {
     if (bx.done || bx.cells[bx.hintIdx] != null) return;
+    { const fr = frownCell(bx, bx.hintIdx, now); if (fr && fr.state !== 'letter') return; }   // no hint over a frown
+    if (hover.b === b && hover.i === bx.hintIdx) return;     // or over a spinning box
+    if (bx.coast[bx.hintIdx] || bx.ask[bx.hintIdx]) return;  // or over a coasting box or a ?
     const lvl = hintLevel(bx, now);
     if (lvl <= 0) return;
     const c = lay.cells[b][bx.hintIdx];
@@ -909,8 +929,8 @@ function drawDrag(T) {
   if (!drag) return;
   drawTile(T, drag.x, drag.y, drag.s, game.tiles[drag.id].ch, 0.15, 0, heldLevel());   // held letter glows
 }
-// #Input #Render | uses: drag.target, drag.targetAt, DROP_GLOW_MS, lay.cells, W, H | used by: drawBoxes, present (shader uFlare)
-// Safety signal only (right or wrong doesn't matter): how lit the drop slot is (0..1), fading in quickly.
+// #Input #Render | uses: drag.target, drag.targetAt, DROP_GLOW_MS | used by: flareState (shader uFlare)
+// How strong the lens flare from the drop box is (0..1), fading in quickly once a letter is in position.
 function dropGlowLevel() {
   if (!drag || !drag.target) return 0;
   return Math.min(1, (performance.now() - drag.targetAt) / DROP_GLOW_MS);
@@ -1032,9 +1052,11 @@ function drawOver(T) {
   T.col.fillStyle = 'rgba(0,0,0,0.6)'; T.col.fillRect(0, 0, W, H);
   drawFrame(T, 560, 280, 800, 460);
   textAll(T, failText(game.over.reason).toUpperCase(), W / 2, 360, font(46, true), PAL.brassText, null, 'center', 4);
-  textAll(T, `Score: ${game.score}`, W / 2, 450, font(44, true), PAL.cream, null);
-  textAll(T, `Words spelled: ${game.spelled}`, W / 2, 505, font(30), PAL.soft, null);
-  textAll(T, ratioText(), W / 2, 553, font(26), PAL.soft, null);
+  textAll(T, `Score: ${game.score}`, W / 2, 440, font(44, true), PAL.cream, null);
+  textAll(T, `Words spelled: ${game.spelled}`, W / 2, 490, font(30), PAL.soft, null);
+  textAll(T, ratioText(), W / 2, 532, font(26), PAL.soft, null);
+  const w = game.watch;                    // #Stopwatch: game time and fastest board
+  if (w && w.gameMs != null) textAll(T, `Game time ${clock(w.gameMs, true)}` + (w.best != null ? `   \u00b7   Fastest board ${clock(w.best)}` : ''), W / 2, 572, font(24), PAL.soft, null);
   for (const b of ui.buttons) drawButton(T, b);
 }
 // #Draw | uses: SC, drawBulbs, drawMarquee, drawSetup, drawBoxes, drawTray, drawRatio, drawStatus, drawButton, drawHint, drawDrag, drawChips, drawPerf, drawOver | used by: render
@@ -1047,6 +1069,7 @@ function drawScene(T, cabinetDone) {
   drawTray(T);
   drawRatio(T);
   drawStatus(T);
+  drawWatch(T);                          // #Stopwatch display under the score strip
   if (!game.over && !game.perfOpen) for (const b of ui.buttons) if (inView(b.x - 4, b.y - 4, b.w + 8, b.h + 8)) drawButton(T, b);
   drawSettling(T);
   drawHint(T);
@@ -1062,6 +1085,9 @@ function drawScene(T, cabinetDone) {
 function layoutSetup() {
   const B = [];
   if (fxOpen) { ui.buttons = fxButtons(() => { fxOpen = false; layoutSetup(); markAll(); }); return; }   // #Effects panel open
+  if (resetOpen) { ui.buttons = [                                    // #Reset panel open: only its own buttons
+    { x: 600, y: 800, w: 340, h: 70, label: 'Erase everything', act: resetEverything },
+    { x: 980, y: 800, w: 340, h: 70, label: 'Cancel', sel: true, act: () => { resetOpen = false; layoutSetup(); markAll(); } }]; return; }
   if (wordsPage >= 0) {                  // #WordsPanel open: only its own buttons
     const pages = wordsPages();
     B.push({ x: 600, y: 850, w: 220, h: 64, label: 'Back', dis: wordsPage === 0, act: () => { wordsPage--; layoutSetup(); markAll(); } });
@@ -1115,10 +1141,11 @@ function layoutSetup() {
   B.push({ x: 1260, y: sy, w: 56, h: 56, label: '\u2212', dis: !settings.sound, act: () => { settings.volume = Math.max(1, settings.volume - 1); setVolume(); layoutSetup(); markAll(); } });
   B.push({ x: 1322, y: sy, w: 100, h: 56, label: 'Vol ' + settings.volume, kind: 'val', dis: !settings.sound });
   B.push({ x: 1428, y: sy, w: 56, h: 56, label: '+', dis: !settings.sound, act: () => { settings.volume = Math.min(5, settings.volume + 1); setVolume(); layoutSetup(); markAll(); } });
-  B.push({ x: TRAY.x + TRAY.w - 250, y: TRAY.y + TRAY.h - 140, w: 220, h: 56, label: `Words ${Object.keys(store.solved).length}`,   // #WordsPanel: count on the button
+  B.push({ x: 1435, y: TRAY.y + TRAY.h - 140, w: 175, h: 56, label: `Words ${Object.keys(store.solved).length}`,   // #WordsPanel: count on the button
     act: () => { wordsPage = 0; layoutSetup(); markAll(); } });
-  B.push({ x: 1350, y: TRAY.y + TRAY.h - 140, w: 220, h: 56, label: 'Effects', act: () => { fxOpen = true; layoutSetup(); markAll(); } });   // #Effects
-  B.push({ x: TRAY.x + TRAY.w - 250, y: TRAY.y + TRAY.h - 76, w: 220, h: 56, label: 'Rules', act: () => { rulesPage = 0; layoutSetup(); markAll(); } });
+  B.push({ x: 1250, y: TRAY.y + TRAY.h - 140, w: 175, h: 56, label: 'Effects', act: () => { fxOpen = true; layoutSetup(); markAll(); } });   // #Effects
+  B.push({ x: 1620, y: TRAY.y + TRAY.h - 140, w: 190, h: 56, label: 'Rules', act: () => { rulesPage = 0; layoutSetup(); markAll(); } });
+  B.push({ x: 1620, y: TRAY.y + TRAY.h - 76, w: 190, h: 56, label: 'Reset all', act: () => { resetOpen = true; layoutSetup(); markAll(); } });   // #Reset (asks first)
   ui.buttons = B;
 }
 // #Layout #Game #Perf #Bet #Loan | uses: settings (incl. loan), game.perfOpen, game.loanOpen, game.chips, game.betPhase, RATIO, STATUS, BUY_COST, buyLetter, endBetPhase, endGame, openPerf, closePerf, openLoan, loanButtons | used by: startGame, frame (new board), openPerf, closePerf, onUp, toggleBet, buyLetter, endBetPhase
@@ -1130,11 +1157,17 @@ function layoutPlay() {
   // every game: Hits/Misses, status, CHIPS, BUY LETTER; Betting adds the BETTING switch (lit during the phase, dim after the reveal);
   // LOAN (when switched on at setup) takes a slice of the status window
   Object.assign(RATIO, { x: 80, w: 400 }); Object.assign(STATUS, { x: 495, w: settings.loan ? 300 : 430 });
-  const B = [{ x: 1155, y: 982, w: 190, h: 50, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter }];
+  const B = [];
   if (settings.loan) B.push({ x: 808, y: 982, w: 122, h: 50, label: 'Loan', act: openLoan });
-  if (settings.betting) B.push({ x: 1355, y: 982, w: 160, h: 50, label: 'Betting', sel: game.betPhase, dis: !game.betPhase, act: endBetPhase });
-  B.push({ x: 1525, y: 982, w: 130, h: 50, label: 'PERF', act: openPerf });
-  if (!settings.timed) B.push({ x: 1665, y: 982, w: 175, h: 50, label: 'End Game', act: () => endGame('button') });
+  // right-hand buttons, packed right to left from the window edge (10 px apart)
+  const R = [{ w: 150, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter }];
+  if (settings.betting) R.push({ w: 130, label: 'Betting', sel: game.betPhase, dis: !game.betPhase, act: endBetPhase });
+  R.push({ w: 100, label: 'Watch', sel: store.watchShown, act: toggleWatch });   // #Stopwatch: show / hide (the clock keeps running)
+  R.push({ w: 100, label: 'PERF', act: openPerf });
+  if (!settings.timed) R.push({ w: 145, label: 'End Game', act: () => endGame('button') });
+  let x = 1840;
+  for (let k = R.length - 1; k >= 0; k--) { x -= R[k].w; B.push(Object.assign({ x, y: 982, h: 50 }, R[k])); x -= 10; }
+  if (x + 10 < 1150) console.error('[WordGame] Bottom row too wide: buttons start at x', x + 10);
   ui.buttons = B;
 }
 // #Layout #Game | uses: startGame, toMenu | used by: endGame
@@ -1143,25 +1176,40 @@ function layoutOver() {
     { x: 640, y: 600, w: 300, h: 90, label: 'Play Again', sel: true, act: startGame },
     { x: 980, y: 600, w: 300, h: 90, label: 'Menu', act: toMenu }];
 }
-// #Layout #Game | uses: game.boxes, game.tiles, BOX_AREA, TRAY | used by: dealBoard
-// Boxes: 4 per row, each a row of cells sized to its word. Tray: slots fill left to right, then wrap.
+// #Layout #Game | uses: game.boxes, game.tiles, BOX_AREA, BOX_CELL_MAX, TRAY | used by: dealBoard
+// Boxes: up to 4 per row, one box size per board (the biggest that fits, capped at BOX_CELL_MAX). Tray: slots fill left to right, then wrap.
 function layoutBoard() {
-  const N = game.boxes.length, rows = Math.ceil(N / 4), gap = 24, rowGap = 18, pad = 14, cg = 4;
-  const slotW = (BOX_AREA.w - 3 * gap) / 4;
-  const rowH = Math.min(150, (BOX_AREA.h - (rows - 1) * rowGap) / rows);
-  const maxL = Math.max(...game.boxes.map(b => b.word.length));
-  const cell = Math.floor(Math.min(64, (slotW - 2 * pad - (maxL - 1) * cg) / maxL, rowH - 2 * pad));
-  const top = BOX_AREA.y + (BOX_AREA.h - (rows * rowH + (rows - 1) * rowGap)) / 2;
+  // Word boxes: every letter box on a board is the same size, the biggest that fits. Each word takes only the width it
+  // needs; 1 to 4 words per row are tried (in order, never more than 4) and the layout giving the biggest boxes wins.
+  const N = game.boxes.length, gap = 24, rowGap = 18, pad = 14, cg = 4;
+  const Ls = game.boxes.map(b => b.word.length);
+  const fit = per => {                     // box size if each row holds 'per' words
+    const rows = Math.ceil(N / per);
+    let cell = Math.min(BOX_CELL_MAX, (BOX_AREA.h - (rows - 1) * rowGap) / rows - 2 * pad);
+    for (let r = 0; r < rows; r++) {
+      const row = Ls.slice(r * per, r * per + per);
+      const fixed = (row.length - 1) * gap + row.reduce((a, L) => a + 2 * pad + (L - 1) * cg, 0);
+      cell = Math.min(cell, (BOX_AREA.w - fixed) / row.reduce((a, L) => a + L, 0));
+    }
+    return Math.floor(cell);
+  };
+  let per = 1, cell = 0;
+  for (let k = 1; k <= Math.min(4, N); k++) { const c = fit(k); if (c > cell) { cell = c; per = k; } }
+  const rows = Math.ceil(N / per), bh = cell + 2 * pad;
+  const top = BOX_AREA.y + (BOX_AREA.h - (rows * bh + (rows - 1) * rowGap)) / 2;
   lay = { boxRects: [], cells: [], cell, slots: [] };
-  game.boxes.forEach((bx, b) => {
-    const r = Math.floor(b / 4), c = b % 4, cols = Math.min(4, N - r * 4);
-    const L = bx.word.length;
-    const bw = L * cell + (L - 1) * cg + 2 * pad, bh = cell + 2 * pad;
-    const sx = BOX_AREA.x + (BOX_AREA.w - cols * slotW - (cols - 1) * gap) / 2 + c * (slotW + gap);
-    const x = Math.round(sx + (slotW - bw) / 2), y = Math.round(top + r * (rowH + rowGap) + (rowH - bh) / 2);
-    lay.boxRects.push({ x, y, w: bw, h: bh });
-    lay.cells.push(Array.from({ length: L }, (_, i) => ({ x: x + pad + i * (cell + cg), y: y + pad, s: cell })));
-  });
+  for (let r = 0; r < rows; r++) {
+    const idx = []; for (let b = r * per; b < Math.min(N, r * per + per); b++) idx.push(b);
+    const widths = idx.map(b => Ls[b] * cell + (Ls[b] - 1) * cg + 2 * pad);
+    let x = BOX_AREA.x + (BOX_AREA.w - (widths.reduce((a, w) => a + w, 0) + (idx.length - 1) * gap)) / 2;   // row centred
+    const y = Math.round(top + r * (bh + rowGap));
+    idx.forEach((b, j) => {
+      const L = Ls[b], bx = Math.round(x);
+      lay.boxRects[b] = { x: bx, y, w: widths[j], h: bh };
+      lay.cells[b] = Array.from({ length: L }, (_, i) => ({ x: bx + pad + i * (cell + cg), y: y + pad, s: cell }));
+      x += widths[j] + gap;
+    });
+  }
   const n = game.tiles.length, tx = TRAY.x + 24, ty = TRAY.y + 24, tw = TRAY.w - 48, th = TRAY.h - 48, g = 8;
   let s = 80, cols = 1;
   for (; s >= 24; s--) { cols = Math.floor((tw + g) / (s + g)); if (Math.ceil(n / cols) * (s + g) - g <= th) break; }
@@ -1252,6 +1300,7 @@ function onDown(e) {
   const t = hitTile(p);
   if (!t) return;
   ensureAudio();
+  watchTouch();                           // #Stopwatch: the first letter picked up starts the board (and game) clock
   const r = tileRect(t);
   if (t.where.type === 'cell') game.boxes[t.where.b].cells[t.where.i] = null;   // lifted out of a bet word
   drag = { id: t.id, offx: p.x - r.x, offy: p.y - r.y, x: r.x, y: r.y, s: r.w, target: null,
@@ -1327,6 +1376,8 @@ function onUp(e) {
     if (c && box.cells[c.i] == null) {                // wrong letter on an empty cell = miss
       game.perf.misses++; game.perf.streak = 0; sfx('thunk', { delay: FALL_MS / 1000 });
       if (fx.settle) startSettle(t, 'reject', c);     // #Settle (#Effects switch): rattles in the slot, then flies back to the tray
+      box.frownAt[c.i] = performance.now() + (fx.settle ? SETTLE_MS : 0);   // #Reels: then this box spins and lands on a frown
+      box.frownTick[c.i] = null; box.frownStop[c.i] = false;
       if (settings.suicide) {                         // Suicide restrictor: every miss costs a chip
         game.chips -= SUICIDE_COST; saveChips(); spawnChips('drop', SUICIDE_COST, 0, 0, true);   // frowny chip
         game.betMsg = `Miss: \u2212${SUICIDE_COST} chip (Suicide)`;
@@ -1335,6 +1386,7 @@ function onUp(e) {
     t.where = { type: 'tray' };
   }
   drag = null;
+  hover.dropped = c ? { b: c.b, i: c.i } : null;  // the box the letter went into stops at once (no coast, no ?)
   eatClick = true; setTimeout(() => { eatClick = false; }, 0);
   if (c) { checkBox(c.b); markDirty(boxDirtyRect(c.b)); markDirty({ x: lay.boxRects[c.b].x - 30, y: lay.boxRects[c.b].y, w: 30, h: lay.boxRects[c.b].h }); }
   checkRestrictors();
@@ -1368,10 +1420,11 @@ function dealBoard() {
   if (pool.length < n) { game.used.clear(); pool = list.slice(); }
   const chosen = shuffle(pool).slice(0, n);
   chosen.forEach(w => game.used.add(w));
-  game.boxes = chosen.map(w => ({ word: w, cells: Array(w.length).fill(null), done: false, reelAt: 0, reelSettled: false, reelTick: [], reelStop: [],
+  game.boxes = chosen.map(w => ({ word: w, cells: Array(w.length).fill(null), done: false, reelAt: 0, reelSettled: false, reelTick: [], reelStop: [], frownAt: [], frownTick: [], frownStop: [], coast: [], ask: [],
     hintIdx: Math.floor(Math.random() * w.length), hintAt: null, firstAt: null, bet: false }));
   game.tiles = shuffle(chosen.join('').split('')).map((ch, k) => ({ id: k, ch, home: k, where: { type: 'tray' } }));
   game.board++;
+  if (game.watch) { game.watch.boardStart = null; game.watch.boardEnd = null; markDirty(WATCH); }   // #Stopwatch: new board waits at 00:00.0
   game.boardAt = game.perf ? gameNow() : 0; game.trayBlankShown = false;   // Fading tray counts from here
   layoutBoard();
   console.log(`[WordGame] Board ${game.board}: ${n} words, ${game.tiles.length} letters`);
@@ -1385,6 +1438,7 @@ function startGame() {
   flyChips.length = 0;
   game.betMsg = `Chips carried over: ${game.chips}`;   // provenance: what this game started with, on screen
   game.loanOpen = false; game.fxOpen = false;
+  game.watch = { boardStart: null, boardEnd: null, gameStart: null, stopAt: null, best: null, boards: 0, gameMs: null, shown: -1 };   // #Stopwatch
   if (store.owed > 0) {                                  // #Loan: still owed from an earlier game -> interest
     const add = Math.max(LOAN_MIN_INTEREST, Math.ceil(store.owed * LOAN_RATE));
     store.owed += add; saveStore();
@@ -1417,6 +1471,7 @@ function checkBox(b) {
     solveMs = ms;
   }
   recordSolve(bx.word, solveMs);          // #WordsPanel: words-solved record, saved at once
+  if (game.boxes.every(x => x.done)) watchBoardDone();   // #Stopwatch: last word solved: the board clock stops
   if (settings.freeLetter) autoPlace();   // Free letter switched off on the setup screen = nothing placed
 }
 // #Game | uses: game.boxes, game.tiles, openBox, checkBox | used by: checkBox (word solved)
@@ -1443,6 +1498,7 @@ function autoPlace() {
 // #Game #Perf | uses: game, drag, commitPerf, layoutOver, markAll | used by: End Game button, frame (timer)
 function endGame(reason) {
   if (drag) { game.tiles[drag.id].where = { type: 'tray' }; drag = null; }
+  watchGameDone();                        // #Stopwatch: freeze the display, fold the game time into progress
   commitPerf();
   game.over = { reason };
   layoutOver();
@@ -1480,7 +1536,7 @@ function frame() {
         const end = reelEnd(bx);
         lastEnd = Math.max(lastEnd, end);
         if (!bx.reelSettled) { stepReel(bx, now); markDirty(boxDirtyRect(b)); if (now >= end) bx.reelSettled = true; }
-      } else allDone = false;
+      } else { allDone = false; stepFrowns(bx, b, now); }   // #Reels: frowns spinning in unsolved words
       if (bx.hintAt != null) {             // hint: redraw only during its 10 s fade, plus once when it ends
         const t = now - bx.hintAt, c = lay.cells[b][bx.hintIdx];
         if (t >= HINT_LIT_MS + HINT_FADE_MS) { bx.hintAt = null; markDirty({ x: c.x, y: c.y, w: c.s, h: c.s }); }
@@ -1499,9 +1555,10 @@ function frame() {
     if (showT(now) == null) SHOW.kind = null;
     for (const r of bulbStrips()) markDirty(r);
   }
-  if (game.screen === 'play') { stepSettle(now); stepShowgirl(now); }   // #Settle: letters falling in / rattling / flying home
+  if (game.screen === 'play') { stepSettle(now); stepShowgirl(now); }
+  stepHover(now);                        // #Reels: hover spin (also stops it when leaving play)
+  if (game.screen === 'play') stepWatch();   // #Stopwatch: redraw the display each tenth of a second   // #Settle: letters falling in / rattling / flying home
   if (flyChips.length || performance.now() - chipsFlashAt < CHIP_FLASH_MS + 50) stepChips(now);   // #Chips in flight
-  if (drag && drag.target && now - drag.targetAt < DROP_GLOW_MS + 40) markDirty(cellGlowRect(drag.target));   // drop slot fading in
   if (drag) {                            // lens flare: grows from the moment the letter is over a slot (over 1.5 s), settles in 0.2 s off it
     const dt = Math.min(100, now - (frame.last || now));
     drag.grow = drag.target ? Math.min(1, drag.grow + dt / FLARE_GROW_MS) : Math.max(0, drag.grow - dt / FLARE_SETTLE_MS);
@@ -1754,24 +1811,60 @@ function reelEnd(bx) { return bx.reelAt + (fx.reels ? REEL.START_MS + (bx.word.l
 // One cell of a solved word right now: 'letter' (its turn has not come), 'spin' (p = symbols passed of n), or 'done'.
 function reelCell(bx, i, now) {
   if (!fx.reels) return { state: 'done' };                     // #Effects off: smileys appear at once
-  const start = bx.reelAt + REEL.START_MS + i * REEL.STAGGER_MS, u = (now - start) / REEL.SPIN_MS;
+  return reelSpin(bx.reelAt + REEL.START_MS + i * REEL.STAGGER_MS, now);
+}
+// #Reels | uses: REEL | used by: reelCell, frownCell
+// One reel started at 'start': 'letter' (not started), 'spin' (p = symbols passed of n) or 'done'.
+function reelSpin(start, now) {
+  const u = (now - start) / REEL.SPIN_MS;
   if (u < 0) return { state: 'letter' };
   if (u >= 1) return { state: 'done' };
   const n = Math.max(3, Math.round(REEL.SPIN_MS / REEL.SYMBOL_MS));
-  return { state: 'spin', p: n * (1 - Math.pow(1 - u, 3)), n };   // fast at first, slowing to a stop on the smiley
+  return { state: 'spin', p: n * (1 - Math.pow(1 - u, 3)), n };   // fast at first, slowing to a stop
 }
-// #Reels #Draw | uses: REEL_SYMBOLS, REEL_LAND, EMOJI_FF | used by: drawBoxes
-// The reel inside one glass cell: symbols roll down from the top; it ends on the smiley.
-function drawReel(T, c, bx, i, rs) {
+// #Reels | uses: fx, reelSpin | used by: drawBoxes, drawHint, stepFrowns
+// A box hit by a wrong letter: null (no frown), 'letter' (letter still leaving), 'spin', or 'done' (shows the frown).
+function frownCell(bx, i, now) {
+  const at = bx.frownAt[i];
+  if (at == null || bx.cells[i] != null) return null;
+  if (!fx.frowns) return now < at ? { state: 'letter' } : { state: 'done' };   // #Effects off: frown appears at once
+  return reelSpin(at, now);
+}
+// #Reels #Sound | uses: frownCell, REEL, sfx, markDirty, lay | used by: frame
+// Spinning frowns: tick, clunk on landing, redraw only that box. A right letter going in clears the frown.
+function stepFrowns(bx, b, now) {
+  bx.frownAt.forEach((at, i) => {
+    if (at == null) return;
+    const c = lay.cells[b][i], r = { x: c.x, y: c.y, w: c.s, h: c.s };
+    if (bx.cells[i] != null) { bx.frownAt[i] = null; markDirty(r); return; }   // the right letter replaced it
+    const rs = frownCell(bx, i, now);
+    if (rs.state === 'letter') return;
+    if (rs.state === 'spin') {
+      markDirty(r);
+      if (fx.frowns && Math.floor(rs.p) !== bx.frownTick[i]) { bx.frownTick[i] = Math.floor(rs.p); if (now - (stepReel.lastTick || 0) >= REEL.TICK_GAP_MS) { stepReel.lastTick = now; sfx('tick'); } }
+    } else if (!bx.frownStop[i]) { bx.frownStop[i] = true; markDirty(r); if (fx.frowns) sfx('clunk'); }
+  });
+}
+// #Reels #Draw | uses: REEL_SYMBOLS, REEL_LAND, EMOJI_FF, font, PAL | used by: drawBoxes
+// The reel inside one glass cell: symbols roll down from the top; it ends on 'land' (the smiley unless told otherwise).
+function drawReel(T, c, bx, i, rs, land, landIsLetter) {
+  land = land || REEL_LAND;
   const x = c.x + 5, y = c.y + 5, s = c.s - 10, cx = c.x + c.s / 2, cy = c.y + c.s / 2, x0 = T.col;
-  const sym = k => (rs.state === 'done' || k >= rs.n) ? REEL_LAND : REEL_SYMBOLS[(k + i * 5 + bx.word.length) % REEL_SYMBOLS.length];
+  const sym = k => (rs.state === 'done' || k >= rs.n) ? land : REEL_SYMBOLS[(k + i * 5 + bx.word.length) % REEL_SYMBOLS.length];
   x0.save(); x0.beginPath(); x0.rect(x, y, s, s); x0.clip();
   x0.font = Math.round(c.s * 0.6) + 'px ' + EMOJI_FF; x0.textAlign = 'center'; x0.textBaseline = 'middle'; x0.fillStyle = '#ffffff';
-  if (rs.state === 'done') x0.fillText(REEL_LAND, cx, cy + c.s * 0.03);
+  const put = (k, yy) => {                                     // a box coasting back to its letter shows that letter as the last symbol
+    const t = sym(k);
+    if (landIsLetter && t === land) {          // 'ghost' = the hint letter, drawn faint like the hint
+      x0.font = font(c.s * 0.58, true); x0.fillStyle = PAL.cream; if (landIsLetter === 'ghost') x0.globalAlpha = 0.55;
+      x0.fillText(t.toUpperCase(), cx, yy); x0.globalAlpha = 1; x0.font = Math.round(c.s * 0.6) + 'px ' + EMOJI_FF; x0.fillStyle = '#ffffff'; }
+    else x0.fillText(t, cx, yy);
+  };
+  if (rs.state === 'done') put(rs.n || 0, cy + c.s * 0.03);
   else {
     const k = Math.floor(rs.p), f = rs.p - k;
-    x0.fillText(sym(k), cx, cy + c.s * 0.03 + f * s);           // the symbol leaving at the bottom
-    x0.fillText(sym(k + 1), cx, cy + c.s * 0.03 + (f - 1) * s); // the next one coming in at the top
+    put(k, cy + c.s * 0.03 + f * s);           // the symbol leaving at the bottom
+    put(k + 1, cy + c.s * 0.03 + (f - 1) * s); // the next one coming in at the top
   }
   const g = x0.createLinearGradient(0, y, 0, y + s);            // drum shading: darker toward top and bottom
   g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(0.25, 'rgba(0,0,0,0)'); g.addColorStop(0.75, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.55)');
@@ -1869,6 +1962,193 @@ function drawShowgirl(T) {
   else { T.col.fillStyle = '#000'; T.col.fillRect(g.x, g.y, g.w, g.h); }
 }
 
+const hover = { b: -1, i: -1, at: 0, tick: null, dropped: null };   // #Reels: the box a held letter is over (b = -1: none)
+// #Reels | uses: REEL, REEL_ASK, REEL_FROWN, REEL_LAND, frownCell, game.tiles | used by: stepHover
+// A box the pointer or a letter just left: from symbol p0 it slows to a stop over COAST_MS on what it should show:
+// an empty box -> ?, a frown -> the frown, a solved word -> the smiley, a letter -> that letter.
+function startCoast(bx, i, p0, now) {
+  const fr = frownCell(bx, i, now), id = bx.cells[i];
+  let land = REEL_ASK, letter = false;
+  if (bx.done) land = REEL_LAND;
+  else if (id != null) { land = game.tiles[id].ch; letter = true; }
+  else if (fr && fr.state !== 'letter') land = REEL_FROWN;
+  const L = Math.ceil(p0 + REEL.COAST_MS / REEL.SYMBOL_MS / 2);   // where it stops: about half the symbols full speed would pass
+  bx.coast[i] = { at: now, p0, L, land, letter, tick: null, ask: land === REEL_ASK };
+}
+// #Reels | uses: REEL | used by: drawBoxes, stepHover, stepCoasts
+// Where a coasting box is now (p moves from p0 to L, slowing to zero), or null once it has stopped.
+function coastState(bx, i, now) {
+  const co = bx.coast[i]; if (!co) return null;
+  const u = Math.min(1, (now - co.at) / (co.dur || REEL.COAST_MS));
+  if (u >= 1) return null;
+  const e = 1 - Math.pow(1 - u, co.pow || 2);                   // 2 = even slow-down; 3 = fast start, long slow tail
+  return { rs: { state: 'spin', p: co.p0 + (co.L - co.p0) * e, n: co.L }, land: co.land, letter: co.letter };
+}
+// #Reels | uses: REEL | used by: stepCoasts
+// Spin back to the hint letter: starts fast (HINT_BACK_SYMBOL_MS a symbol), long slow-down over HINT_BACK_MS (cubic curve).
+function hintBack(bx, i, now) {
+  const L = Math.max(3, Math.ceil(REEL.HINT_BACK_MS / (3 * REEL.HINT_BACK_SYMBOL_MS)));   // cubic: starting speed = 3 L / time
+  bx.coast[i] = { at: now, p0: 0, L, dur: REEL.HINT_BACK_MS, pow: 3, land: bx.word[i], letter: 'ghost', tick: null, ask: false };
+}
+// #Reels #Sound | uses: game.boxes, game.betPhase, settings.hints, fx.frowns, coastState, hintBack, REEL, sfx, stepReel.lastTick, markDirty | used by: stepHover
+// Coasting boxes: tick as they slow, clunk when they stop. An empty box keeps its ? until a held letter passes over it again;
+// on a word's hint box a ? or a frown stays ASK_HINT_MS, then spins back to the hint letter (hintBack).
+function stepCoasts(now, cellR) {
+  game.boxes.forEach((bx, b) => bx.ask.forEach((q, i) => {
+    if (!q) return;
+    if (bx.cells[i] != null) { bx.ask[i] = 0; return; }                 // a letter went in: its ? is gone
+    if (i === bx.hintIdx && settings.hints && !game.betPhase && !bx.done && now - q >= REEL.ASK_HINT_MS) {   // ? on the hint box:
+      bx.ask[i] = 0; hintBack(bx, i, now); markDirty(cellR(b, i));      // spins back and lands on the hint letter
+    }
+  }));
+  game.boxes.forEach((bx, b) => {                                        // a frown on the hint box does the same
+    const i = bx.hintIdx, at = bx.frownAt[i];
+    if (at == null || bx.done || bx.cells[i] != null || !settings.hints || game.betPhase) return;
+    const landed = at + (fx.frowns ? REEL.SPIN_MS : 0);
+    if (now - landed >= REEL.ASK_HINT_MS) { bx.frownAt[i] = null; hintBack(bx, i, now); markDirty(cellR(b, i)); }
+  });
+  game.boxes.forEach((bx, b) => bx.coast.forEach((co, i) => {
+    if (!co) return;
+    markDirty(cellR(b, i));
+    const st = coastState(bx, i, now);
+    if (!st) { bx.coast[i] = null; if (co.ask && bx.cells[i] == null) bx.ask[i] = now; sfx('clunk'); return; }   // ask = when the ? landed
+    const k = Math.floor(st.rs.p);
+    if (k !== co.tick) { co.tick = k; if (now - (stepReel.lastTick || 0) >= REEL.TICK_GAP_MS) { stepReel.lastTick = now; sfx('tick'); } }
+  }));
+}
+// #Reels #Core #Sound | uses: hover, drag, fx, game, lay, REEL, sfx, stepReel.lastTick, markDirty, startCoast, coastState, stepCoasts | used by: frame
+// Holding a letter: the box it will land in spins until you let go, or coasts to a stop when the letter moves on.
+function stepHover(now) {
+  const live = fx.hover && game.screen === 'play' && !game.over && !game.perfOpen;
+  const c = live && drag ? drag.target : null;   // only a held letter spins a box
+  const cellR = (b, i) => { const q = lay.cells[b] && lay.cells[b][i]; return q ? { x: q.x, y: q.y, w: q.s, h: q.s } : null; };
+  if (!c || c.b !== hover.b || c.i !== hover.i) {
+    if (hover.b >= 0) {                    // the box it left: slows to a stop (not the one a letter was just dropped into)
+      markDirty(cellR(hover.b, hover.i));
+      const bx = game.boxes[hover.b], d = hover.dropped;
+      if (bx && live && !(d && d.b === hover.b && d.i === hover.i)) startCoast(bx, hover.i, (now - hover.at) / REEL.SYMBOL_MS, now);
+    }
+    hover.dropped = null;
+    hover.b = c ? c.b : -1; hover.i = c ? c.i : -1; hover.tick = null;
+    hover.at = now;
+    if (c) {                               // hovering a box again: picks up from where its reel is, and its ? goes
+      const bx = game.boxes[c.b], co = coastState(bx, c.i, now);
+      if (co && co.rs.state === 'spin') hover.at = now - co.rs.p * REEL.SYMBOL_MS;
+      bx.coast[c.i] = null; bx.ask[c.i] = false;
+    }
+  }
+  stepCoasts(now, cellR);
+  if (hover.b < 0) return;
+  markDirty(cellR(hover.b, hover.i));
+  const k = Math.floor((now - hover.at) / REEL.SYMBOL_MS);
+  if (k !== hover.tick) { hover.tick = k; if (now - (stepReel.lastTick || 0) >= REEL.TICK_GAP_MS) { stepReel.lastTick = now; sfx('tick'); } }
+}
+
+// --------------------------------------------------------------- #Stopwatch (80s green VFD display under the score strip)
+// #Stopwatch | uses: nothing | used by: drawWatch, perfLines, drawOver
+// 83456 ms -> "01:23.4"; long = true -> "1:23:05" past an hour, "23:05" otherwise (no tenths).
+function clock(ms, long) {
+  ms = Math.max(0, ms || 0);
+  const t = Math.floor(ms / 100), s = Math.floor(t / 10) % 60, m = Math.floor(t / 600) % 60, h = Math.floor(t / 36000), p2 = n => String(n).padStart(2, '0');
+  if (long) return h ? `${h}:${p2(m)}:${p2(s)}` : `${p2(m)}:${p2(s)}`;
+  return `${p2(m + h * 60)}:${p2(s)}.${t % 10}`;
+}
+// #Stopwatch | uses: game.boxes, settings.level | used by: watchBoardDone, perfLines
+function watchKey() { return `${settings.level}-${game.boxes.length}`; }
+// #Stopwatch | uses: game.watch, gameNow | used by: drawWatch, stepWatch, perfLines
+function watchBoardMs() {
+  const w = game.watch; if (!w || w.boardStart == null) return 0;
+  return (w.boardEnd != null ? w.boardEnd : w.stopAt != null ? w.stopAt : gameNow()) - w.boardStart;
+}
+// #Stopwatch | uses: game.watch, gameNow | used by: watchGameDone, perfLines
+function watchGameMs() { const w = game.watch; return !w || w.gameStart == null ? 0 : (w.stopAt != null ? w.stopAt : gameNow()) - w.gameStart; }
+// #Stopwatch | uses: game.watch, gameNow, markDirty, WATCH | used by: onDown
+// The first letter picked up on a board starts the board clock (and the game clock on the first board).
+function watchTouch() {
+  const w = game.watch; if (!w || game.over) return;
+  if (w.gameStart == null) { w.gameStart = gameNow(); console.log('[WordGame] Stopwatch: game clock started'); }
+  if (w.boardStart == null) { w.boardStart = gameNow(); w.boardEnd = null; console.log(`[WordGame] Stopwatch: board ${game.board} clock started`); markDirty(WATCH); }
+}
+// #Stopwatch #Perf | uses: game.watch, gameNow, store.boardTimes, watchKey, saveStore, clock | used by: checkBox (last word solved)
+function watchBoardDone() {
+  const w = game.watch; if (!w || w.boardStart == null || w.boardEnd != null) return;
+  w.boardEnd = gameNow(); const ms = w.boardEnd - w.boardStart;
+  w.boards++; if (w.best == null || ms < w.best) w.best = ms;
+  const e = store.boardTimes[watchKey()] || (store.boardTimes[watchKey()] = { n: 0, total: 0, best: 0 });
+  e.n++; e.total += ms; if (!e.best || ms < e.best) e.best = ms; saveStore();
+  console.log(`[WordGame] Stopwatch: board ${game.board} solved in ${clock(ms)} (${watchKey()} best ${clock(e.best)})`);
+  markDirty(WATCH);
+}
+// #Stopwatch #Perf | uses: game.watch, gameNow, store.timePlayed, saveStore | used by: endGame
+function watchGameDone() {
+  const w = game.watch; if (!w || w.stopAt != null) return;
+  w.stopAt = gameNow();
+  if (w.gameStart != null) { w.gameMs = w.stopAt - w.gameStart; store.timePlayed += w.gameMs; saveStore(); console.log(`[WordGame] Stopwatch: game time ${clock(w.gameMs, true)}`); }
+  markDirty(WATCH);
+}
+// #Stopwatch #Input | uses: store.watchShown, saveStore, layoutPlay, markDirty, WATCH | used by: Watch button
+function toggleWatch() { store.watchShown = !store.watchShown; saveStore(); layoutPlay(); markDirty(WATCH); markDirty(BOTTOM_ROW); }
+// #Stopwatch #Core | uses: game.watch, store.watchShown, watchBoardMs, markDirty, WATCH | used by: frame
+function stepWatch() {
+  const w = game.watch; if (!w || !store.watchShown) return;
+  const t = Math.floor(watchBoardMs() / 100);
+  if (t !== w.shown) { w.shown = t; markDirty(WATCH); }
+}
+// Seven segments of one digit, lit by digit: a top, b top-right, c bottom-right, d bottom, e bottom-left, f top-left, g middle.
+const SEG7 = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg', 'acdefg', 'abc', 'abcdefg', 'abcdfg'];
+// #Stopwatch #Draw | uses: WATCH, store.watchShown, inView, drawFrame, watchBoardMs, clock, SEG7, mrStyle, gray, textAll, font | used by: drawScene
+// Brass frame, dark glass, green VFD digits; unlit segments stay faintly visible like a real 80s display; lit ones glow in 3D.
+function drawWatch(T) {
+  if (!store.watchShown || !game.watch || !inView(WATCH.x, WATCH.y, WATCH.w, WATCH.h)) return;
+  const { x, y, w, h } = WATCH;
+  drawFrame(T, x, y, w, h);
+  T.col.fillStyle = '#020a08'; T.col.fillRect(x + 6, y + 6, w - 12, h - 12);
+  textAll(T, 'BOARD', x + 22, y + h / 2 + 1, font(14, true), '#2f9c82', null, 'left', 2);
+  const txt = clock(watchBoardMs()), dh = h - 18, dw = dh * 0.52, th = Math.max(2.5, dh * 0.11);
+  let cx = x + w - 20 - txt.split('').reduce((a, ch) => a + (/\d/.test(ch) ? dw + 6 : 10), 0);
+  const cy = y + 9, on = '#6ff5d6', off = 'rgba(70, 200, 170, 0.10)';
+  const seg = (k, sx, sy, sw, sh, lit) => {
+    for (const m of lit ? ['col', 'mr'] : ['col']) { const c = T[m]; c.fillStyle = m === 'col' ? (lit ? on : off) : mrStyle(0, 0.3, 0.9); c.fillRect(sx, sy, sw, sh); }
+  };
+  for (const ch of txt) {
+    if (/\d/.test(ch)) {
+      const L = SEG7[+ch], p = [['a', cx + th, cy, dw - 2 * th, th], ['b', cx + dw - th, cy + th, th, dh / 2 - 1.5 * th], ['c', cx + dw - th, cy + dh / 2 + th / 2, th, dh / 2 - 1.5 * th],
+        ['d', cx + th, cy + dh - th, dw - 2 * th, th], ['e', cx, cy + dh / 2 + th / 2, th, dh / 2 - 1.5 * th], ['f', cx, cy + th, th, dh / 2 - 1.5 * th], ['g', cx + th, cy + dh / 2 - th / 2, dw - 2 * th, th]];
+      for (const [k, a, b, c2, d] of p) seg(k, a, b, c2, d, L.includes(k));
+      cx += dw + 6;
+    } else if (ch === ':') { seg(':', cx + 3, cy + dh * 0.28, th, th, true); seg(':', cx + 3, cy + dh * 0.66, th, th, true); cx += 10; }
+    else { seg('.', cx + 3, cy + dh - th, th, th, true); cx += 10; }
+  }
+}
+
+// --------------------------------------------------------------- #Reset (setup screen: erase all saved progress, after asking)
+// #Reset | uses: store, blankStore, saveStore, fx, setView, gl, glLost, resetOpen, layoutSetup, markAll | used by: 'Erase everything' button
+// Puts every saved value back to a fresh start (same as a first visit) and says in the console what was erased.
+function resetEverything() {
+  const was = { games: store.games, hits: store.hits, misses: store.misses, wordsSolved: Object.keys(store.solved).length,
+    chips: store.chips, owed: store.owed, boardRecords: Object.keys(store.boardTimes).length, timePlayedMs: store.timePlayed, effectsOff: Object.keys(fx).filter(k => !fx[k]) };
+  const fresh = blankStore();
+  for (const k of Object.keys(store)) delete store[k];
+  Object.assign(store, fresh);
+  for (const k of Object.keys(fx)) delete fx[k];
+  Object.assign(fx, fresh.fx); store.fx = fx;          // keep the one fx object every effect check reads
+  saveStore();
+  console.log('[WordGame] Reset: everything saved was erased. What was there before:', was);
+  if (mode !== 'gl' && gl && !glLost) setView('gl');   // 3D look is back on after a reset
+  resetOpen = false; layoutSetup(); markAll();
+}
+// #Reset #Draw | uses: drawFrame, textAll, font, PAL, drawButton, ui.buttons | used by: drawSetup
+function drawReset(T) {
+  T.col.fillStyle = 'rgba(0,0,0,0.65)'; T.col.fillRect(0, 0, W, H);
+  drawFrame(T, 520, 230, 880, 680);
+  textAll(T, 'RESET EVERYTHING?', W / 2, 295, font(42, true), PAL.brassText, null, 'center', 5);
+  textAll(T, 'This erases everything the game has saved in this browser:', W / 2, 370, font(24), PAL.cream, null);
+  ['Hits, misses, games played, best scores and streaks', 'Every word you have solved', 'Your chips and anything you owe on loans',
+    'Stopwatch records and time played', 'Your Effects switches (all go back on)'].forEach((t, i) => textAll(T, t, W / 2, 430 + i * 50, font(24), PAL.soft, null));
+  textAll(T, 'It cannot be undone.', W / 2, 720, font(26, true), PAL.amber, null);
+  for (const b of ui.buttons) drawButton(T, b);
+}
+
 // --------------------------------------------------------------- #Effects (switch each effect off to lighten the load)
 // #Effects | uses: fx, saveStore, setView, SHOW, bulbStrips, markDirty, markAll | used by: fxButtons
 function setFx(key, on) {
@@ -1883,9 +2163,9 @@ function setFx(key, on) {
 function fxButtons(close) {
   const B = [], relayout = () => (game.screen === 'setup' ? layoutSetup() : layoutPlay());
   FX_LIST.forEach(([k], i) => {
-    const y = 276 + i * 54, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
-    B.push({ x: 1080, y, w: 110, h: 48, label: 'On', sel: fx[k] && !stuck, dis: stuck, act: () => { setFx(k, true); relayout(); } });
-    B.push({ x: 1200, y, w: 110, h: 48, label: 'Off', sel: !fx[k] || stuck, dis: stuck, act: () => { setFx(k, false); relayout(); } });
+    const y = 270 + i * 46, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
+    B.push({ x: 1080, y, w: 110, h: 42, label: 'On', sel: fx[k] && !stuck, dis: stuck, act: () => { setFx(k, true); relayout(); } });
+    B.push({ x: 1200, y, w: 110, h: 42, label: 'Off', sel: !fx[k] || stuck, dis: stuck, act: () => { setFx(k, false); relayout(); } });
   });
   B.push({ x: 810, y: 822, w: 300, h: 66, label: 'Close', sel: true, act: close });
   return B;
@@ -1896,7 +2176,7 @@ function drawFx(T) {
   drawFrame(T, 520, 165, 880, 745);
   textAll(T, 'EFFECTS', W / 2, 218, font(40, true), PAL.brassText, null, 'center', 5);
   textAll(T, 'Switch effects off to make the game lighter on your computer.', W / 2, 260, font(20), PAL.soft, null);
-  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 276 + i * 54 + 25, font(24, true), PAL.brassText, null, 'left', 2));
+  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 270 + i * 46 + 22, font(24, true), PAL.brassText, null, 'left', 2));
   for (const b of ui.buttons) drawButton(T, b);
 }
 
@@ -2111,11 +2391,12 @@ const RULES = [
     'Score for each word: its number of letters x 10 x the level (Easy 1, Medium 2, Hard 3).' ] },
   { title: 'PLACING LETTERS', lines: [
     'A letter lands where its middle is, not where the pointer is. If its middle is in the gap between two boxes, it goes into the nearer one.',
-    'When a letter is in position to drop, the box under it lights up. This only means it will land there, not that it is right.',
+    'A held letter spins the box under it until you let go. Move on without dropping and that box slows to a stop on a ?. On a hint box, a ? or a frown spins back to the hint after 5 seconds.',
     'Bring the letter over a lit box and the light flares straight away, showing the dust on the lens.',
     'The letter you are holding glows and lights up the machine around it.',
     'Dropping a letter on a box that is already filled, or anywhere away from the boxes, just sends it back to the tray. That is not a miss.',
     'A dropped letter falls into its box and clinks on its corners before it settles. A wrong one rattles, then flies back to the tray. A letter cannot be picked up while it is moving.',
+    'After a wrong letter, its box spins like a slot reel and lands on a frowny face. The frown stays until the right letter goes in.',
     'Locked letters cannot be moved.' ] },
   { title: 'GAME OPTIONS', lines: [
     'Difficulty: Easy has short common words. Medium and Hard have longer words.',
@@ -2166,6 +2447,8 @@ const RULES = [
     'Marquee light show, lens flare, lens dust, held letter light and red-hot glow are lights. Off, they stay dark.',
     'Coin-drop settle off: letters snap straight in. Flying chips off: CHIPS updates without chips flying.',
     'Slot-machine reels off: a solved word shows its smileys at once, without spinning.',
+    'Frowny reels off: the frown appears at once, without spinning.',
+    'Hover reels off: boxes do not spin under a held letter.',
     'Showgirl pop-up off: she does not appear.',
     '3D look off: the game is shown flat. This saves the most.' ] },
   { title: 'LOANS', lines: [
@@ -2179,10 +2462,11 @@ const RULES = [
   { title: 'YOUR PROGRESS', lines: [
     'PERF compares this game with your own past games: accuracy, time per word, words per minute, best streak, and words solved faster than before.',
     'Green lines are improvements. Gold "Next goal" lines are things to work on.',
-    'Your progress is kept in this browser on this computer, and is saved when each game ends. Chips are saved the moment they change.',
+    'Your progress is kept in this browser on this computer, and is saved when each game ends. Chips are saved the moment they change. RESET ALL on the setup screen erases it all, after asking.',
     'WORDS on the setup screen shows how many different words you have solved. Solving the same word again does not add to the count.',
     'Click it to see every word: its level, how many times you solved it, your best and average time, and when you last solved it. Times only count words you started yourself.',
-    'When a game ends, the panel tells you why: time ran out, out of misses, hit rate too low, word clock ran out, or you ended it.' ] }
+    'When a game ends, the panel tells you why: time ran out, out of misses, hit rate too low, word clock ran out, or you ended it.',
+    'STOPWATCH (under the score): starts when you pick up your first letter on a board and stops when the board is solved. Watch hides or shows it; it keeps running either way. PERF and Game Over show your board and game times.' ] }
 ];
 // #Rules #Draw | uses: font | used by: drawRules
 // Splits text into lines that fit maxW at the given font.
@@ -2221,7 +2505,10 @@ function blankStore() {
     best: { easy: 0, medium: 0, hard: 0 }, streakBest: 0, chips: 0,   // chips: the player's bank, kept between games
     solved: {},     // every word ever solved: { n, best, total, timed, first, last, level }
     owed: 0,        // #Loan: chips owed on loans, grows 10% each new game until paid
-    fx: Object.fromEntries(FX_LIST.map(([k]) => [k, true])) };   // #Effects: every effect starts on
+    fx: Object.fromEntries(FX_LIST.map(([k]) => [k, true])),     // #Effects: every effect starts on
+    watchShown: true,   // #Stopwatch display shown (the clock runs either way)
+    boardTimes: {},     // #Stopwatch: per level and word count, e.g. 'easy-8': { n, total, best } in ms
+    timePlayed: 0 };    // #Stopwatch: all games' time from first letter to game end, in ms
 }
 let storeOK = true;
 // #Perf | uses: PERF_KEY, blankStore | used by: startup (store)
@@ -2235,7 +2522,8 @@ function loadStore() {
     const s = Object.assign(blankStore(), d);
     s.best = Object.assign(blankStore().best, d.best);
     if (!s.solved || typeof s.solved !== 'object') s.solved = {};
-    s.fx = Object.assign(blankStore().fx, d.fx);   // #Effects: saved switches; any new effect starts on
+    s.fx = Object.assign(blankStore().fx, d.fx);
+    if (!s.boardTimes || typeof s.boardTimes !== 'object') s.boardTimes = {};   // #Effects: saved switches; any new effect starts on
     console.log('[WordGame] Progress loaded:', s);
     return s;
   } catch (err) {
@@ -2354,6 +2642,9 @@ function perfLines() {
   if (s.games && p.streakBest > s.streakBest) out.push({ k: 'good', t: `Best hit streak: ${p.streakBest} in a row — a new all-time best!` });
   else out.push({ k: 'plain', t: `Best hit streak: ${p.streakBest} in a row` + (s.games ? ` (all-time best: ${s.streakBest})` : '') });
   if (p.faster) out.push({ k: 'good', t: `You spelled ${p.faster} ${p.faster === 1 ? 'word' : 'words'} faster than your average for that length.` });
+  { const w = game.watch;                  // #Stopwatch: this game
+    if (w && w.gameStart != null) out.push({ k: 'plain', t: `Stopwatch: board ${clock(watchBoardMs())}` + (w.best != null ? `   \u00b7   fastest board this game ${clock(w.best)}` : '') + `   \u00b7   game ${clock(watchGameMs(), true)}` });
+    else out.push({ k: 'plain', t: 'Stopwatch: starts when you pick up your first letter.' }); }
   out.push({ k: 'head', t: 'All time' });
   const best = Object.assign({}, s.best); best[settings.level] = Math.max(best[settings.level], game.score);
   out.push({ k: 'plain', t: `Best scores: Easy ${best.easy}   ·   Medium ${best.medium}   ·   Hard ${best.hard}` });
@@ -2365,6 +2656,8 @@ function perfLines() {
   else for (let i = 0; i < fl.length; i += 4) out.push({ k: 'plain', t: (i ? '' : 'Fastest words: ') + fl.slice(i, i + 4).join('   ·   ') });
   out.push({ k: 'plain', t: `Games played: ${s.games + 1} (counting this one)   ·   Words spelled: ${s.words + game.spelled}   ·   Different words: ${Object.keys(s.solved).length}` });
   out.push({ k: 'plain', t: ratioText() });
+  { const e = store.boardTimes[watchKey()];  // #Stopwatch: all time, for this level and number of words
+    out.push({ k: 'plain', t: (e ? `Fastest ${game.boxes.length}-word ${LEVEL_NAME[settings.level]} board: ${clock(e.best)}   \u00b7   average ${clock(e.total / e.n)}` : `No ${game.boxes.length}-word ${LEVEL_NAME[settings.level]} board timed yet`) + `   \u00b7   time played ${clock(store.timePlayed + (game.watch && game.watch.gameStart != null && game.watch.gameMs == null ? watchGameMs() : 0), true)}` }); }
   return out;
 }
 // #Perf #Draw | uses: perfLines, drawFrame, textAll, drawButton, ui.buttons | used by: drawScene
@@ -2373,12 +2666,13 @@ function drawPerf(T) {
   drawFrame(T, 330, 160, 1260, 790);
   textAll(T, 'YOUR PROGRESS', W / 2, 225, font(44, true), PAL.brassText, null, 'center', 5);
   const col = { head: PAL.brassText, good: PAL.good, goal: PAL.amber, plain: PAL.cream };
+  const lines = perfLines(), k = Math.min(1, 15 / lines.length);   // more than 15 lines: tighter spacing so all fit above Close
   let y = 290;
-  for (const ln of perfLines().slice(0, 15)) {
+  for (const ln of lines) {
     const head = ln.k === 'head';
-    if (head && y > 290) y += 8;
+    if (head && y > 290) y += 8 * k;
     textAll(T, head ? ln.t.toUpperCase() : ln.t, 400, y, head ? font(26, true) : font(25), col[ln.k], null, 'left', head ? 3 : 0);
-    y += head ? 42 : 36;
+    y += (head ? 42 : 36) * k;
   }
   for (const b of ui.buttons) drawButton(T, b);
 }
