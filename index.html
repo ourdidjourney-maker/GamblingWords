@@ -70,8 +70,8 @@ const SETTLE_MS = 1000, FALL_MS = 100, BACK_MS = 350;   // #Settle: letter falls
 // #Reels timer system: every time for the slot-machine reels on a solved word (milliseconds). Change these to tune it.
 const REEL = {
   START_MS: 0,          // wait after the word is solved before the first cell starts spinning
-  SPIN_MS: 900,         // how long each cell spins before it lands
-  STAGGER_MS: 220,      // how much later each next cell (left to right) starts
+  SPIN_MS: 2000,        // how long each cell spins before it lands
+  STAGGER_MS: 400,      // how much later each next cell (left to right) starts
   SYMBOL_MS: 70,        // how long one symbol takes to pass at full speed (smaller = faster spin)
   NEXT_BOARD_MS: 600,   // pause after the round's last reel lands before the next board is dealt
   TICK_GAP_MS: 40 };    // the spinning tick plays at most this often (all reels together)
