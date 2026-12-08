@@ -58,6 +58,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Effects  EFFECTS panel (setup, and PERF during play): 13 effects switched on/off, saved in the browser
      #Loan     loans: LOAN switch at setup, LOAN button + panel in play, borrow as often as wanted, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
+               lost bet word = 1 miss + 2 chips per wrong/empty box + BET_LOSS (5); won = BET_WIN (5) + 1 per letter
      #Show     marquee light show: bulbs + the light they throw (shader uFlash)
      #Perf     personal progress: saved in this browser, PERF panel, encouraging lines
    ---------------------------------------------------------------------
@@ -132,7 +133,7 @@ let fxOpen = false;                  // #Effects panel open over the setup scree
 let resetOpen = false;               // #Reset: the 'Reset everything?' panel is open over the setup screen
 let glLost = false;                  // the 3D view failed or stopped: the 3D look cannot be switched back on
 const BOTTOM_ROW = { x: 70, y: 968, w: 1780, h: 80 };   // #Render: the whole bottom row during play (windows + buttons)    // #Bet chips window (Betting mode only)
-const BUY_COST = 10, BET_WIN = 5, WRONG_COST = 2;   // #Bet: chips to buy a letter, paid per won bet word, lost per wrong bet letter
+const BUY_COST = 10, BET_WIN = 5, WRONG_COST = 2, BET_LOSS = 5;   // #Bet: chips to buy a letter, paid per won bet word, lost per wrong bet letter, lost per lost bet word
 
 const words = { name: '', easy: [], medium: [], hard: [] };
 const game = { screen: 'setup', boxes: [], tiles: [], score: 0, board: 0, spelled: 0,
@@ -2355,10 +2356,11 @@ function toggleBet(b) {
   console.log(`[WordGame] ${game.betMsg} (chips ${game.chips})`);
   layoutPlay(); markAll();
 }
-// #Bet #Jumble | uses: game, settings (suicide, jumble), startJumble, BET_WIN, WRONG_COST, SUICIDE_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
+// #Bet #Jumble | uses: game, settings (suicide, jumble), startJumble, BET_WIN, BET_LOSS, WRONG_COST, SUICIDE_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
 // The reveal: ends the one-time betting phase for this game (lights gone, hints back, can't be switched on again).
 // Whole words only. A bet word spelled entirely right = +5 chips plus 1 per letter, locked in and solved.
-// Anything less is a loss: no payout at all, each wrong letter or empty cell costs 2 chips, and EVERY letter in
+// Anything less is a loss: no payout at all, each wrong letter or empty cell costs 2 chips plus 5 for the lost bet,
+// the lost bet counts as ONE miss (Miss limit, Hit rate floor, Suicide), and EVERY letter in
 // that word (right ones too) goes back to the tray; the word then plays on as normal.
 function endBetPhase() {
   if (!game.betPhase) return;
@@ -2387,12 +2389,12 @@ function endBetPhase() {
     } else {                                                         // not the whole word: a loss, everything goes back
       bx.cells.forEach((id, i) => { if (id != null) { game.tiles[id].where = { type: 'tray' }; bx.cells[i] = null; } });
       bx.firstAt = null;
-      pf.misses += wrong; pf.streak = 0;
-      const cost = wrong * (WRONG_COST + (settings.suicide ? SUICIDE_COST : 0));   // Suicide: each of these misses costs a chip too
+      pf.misses += 1; pf.streak = 0;                                  // a lost bet is ONE miss, however many boxes were wrong
+      const cost = wrong * WRONG_COST + BET_LOSS + (settings.suicide ? SUICIDE_COST : 0);   // 2 per wrong box + 5 for losing; Suicide: 1 for the miss
       loss += cost; lost++;
       spawnChips('drop', cost);
     }
-    console.log(`[WordGame] Reveal word ${b + 1} "${bx.word}": ${right} right, ${wrong} wrong -> ${wrong ? 'LOST, all letters back to the tray' : 'WON'}`);
+    console.log(`[WordGame] Reveal word ${b + 1} "${bx.word}": ${right} right, ${wrong} wrong -> ${wrong ? `LOST (1 miss, \u2212${wrong * WRONG_COST + BET_LOSS + (settings.suicide ? SUICIDE_COST : 0)} chips), all letters back to the tray` : 'WON'}`);
   });
   game.chips += gain - loss; saveChips();
   if (won && settings.jumble) startJumble('bet won');   // #Jumble restrictor: one jumble for the reveal, after lost letters are back in the tray
@@ -2511,7 +2513,7 @@ const RULES = [
     'Word clock: once a word has its first letter, you have this many seconds to finish it, or the game is over.',
     'Fading tray: 10 seconds after each board is dealt, the letters in the tray go blank. Remember where they are. Picking one up shows it.',
     'Order lock: words must be solved in order, left to right, top to bottom. Words that are not open yet are dimmed and take no letters. Free and bought letters go into the open word.',
-    'Suicide: every miss costs 1 chip, on top of anything else. At the betting reveal, each wrong letter or empty box is a miss too. Chips can go below zero.',
+    'Suicide: every miss costs 1 chip, on top of anything else. At the betting reveal, each lost bet is one miss. Chips can go below zero.',
     'Jumble: every right letter, bought ones too, throws the tray letters in the air and they land in new spots. Not in the hint box. Catch one in the air if you can.',
     'Pausing with PERF or LOAN also pauses the word clock and the fading tray.' ] },
   { title: 'BETTING', lines: [
@@ -2520,8 +2522,8 @@ const RULES = [
     'Bet on a word by clicking the light to its left. You need at least 1 chip, and the word must have no letters yet. Click again to take the bet off.',
     'In a word you bet on, letters stay wherever you drop them. Nothing locks in and nothing bounces back until the reveal. You can move them around.',
     'Click the BETTING switch to end the phase. That is the reveal: your bets are judged, the lights go away, hints come back, and betting cannot be switched on again this game.',
-    'Whole words only. A word spelled entirely right pays 5 chips, plus 1 chip for each letter, and is solved. Anything less is a loss: no payout, each wrong letter or empty box costs 2 chips, and every letter in that word goes back to the tray.',
-    'Chips can go below zero. Wrong letters at the reveal count as misses for the Miss limit and Hit rate floor.' ] },
+    'Whole words only. A word spelled entirely right pays 5 chips, plus 1 chip for each letter, and is solved. Anything less is a loss: no payout, each wrong letter or empty box costs 2 chips, losing the bet costs 5 more, and every letter in that word goes back to the tray.',
+    'Chips can go below zero. Each lost bet counts as one miss for the Miss limit and Hit rate floor, however many boxes were wrong.' ] },
   { title: 'ON THE SCREEN', lines: [
     'Top: your score, the level, the board number and, with the Timer on, the time left.',
     'Bottom left: your hits and misses for all the games you have played.',
