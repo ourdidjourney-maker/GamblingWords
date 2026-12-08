@@ -43,6 +43,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Sound    sound effects made in code (no files); starts on first click
      #Chips    flying 3D poker chips (show only, never changes the count)
      #Settle   letter drop: falls into the slot, clinks on its corners and settles in 1 s; a wrong letter then flies home
+     #Effects  EFFECTS panel (setup, and PERF during play): 8 effects switched on/off, saved in the browser
      #Loan     loans: LOAN switch at setup, LOAN button + panel in play, borrow as often as wanted, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
      #Show     marquee light show: bulbs + the light they throw (shader uFlash)
@@ -90,7 +91,13 @@ const SUICIDE_COST = 1;               // Suicide restrictor: chips taken for eve
 const FADE_TRAY_MS = 10000;          // Fading tray: letters go blank this long after a board is dealt
 const STATUS = { x: 730, y: 978, w: 580, h: 58 };   // restrictor status window during play (layoutPlay narrows it in Betting mode)
 const RATIO = { x: 80, y: 978, w: 620, h: 58 };     // hits/misses window during play (layoutPlay narrows it in Betting mode)
-const CHIPS = { x: 940, y: 978, w: 200, h: 58 };    // #Bet chips window (Betting mode only)
+const CHIPS = { x: 940, y: 978, w: 200, h: 58 };
+// #Effects: each one can be switched off in the EFFECTS panel to lighten the load on the computer
+const FX_LIST = [['show', 'Marquee light show'], ['flare', 'Lens flare'], ['dirt', 'Lens dust'], ['held', 'Held letter light'],
+  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['threeD', '3D look']];
+let fxOpen = false;                  // #Effects panel open over the setup screen
+let glLost = false;                  // the 3D view failed or stopped: the 3D look cannot be switched back on
+const BOTTOM_ROW = { x: 70, y: 968, w: 1780, h: 80 };   // #Render: the whole bottom row during play (windows + buttons)    // #Bet chips window (Betting mode only)
 const BUY_COST = 10, BET_WIN = 5, WRONG_COST = 2;   // #Bet: chips to buy a letter, paid per won bet word, lost per wrong bet letter
 
 const words = { name: '', easy: [], medium: [], hard: [] };
@@ -130,11 +137,15 @@ function markAll() { dirty.full = true; }
 // #Render | uses: dirty | used by: Input (drag), Game (timer/fade), frame (hint ghosts)
 function markDirty(r) {
   if (!r || dirty.full) return;
+  if (!(Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h))) {   // bad area: say who sent it, redraw all
+    console.error('[WordGame] markDirty got an area without x, y, w and h:', r, new Error('called from').stack.split('\n')[2].trim());
+    markAll(); return;
+  }
   const x0 = Math.max(0, Math.floor(r.x - 4)), y0 = Math.max(0, Math.floor(r.y - 4));
   const x1 = Math.min(W, Math.ceil(r.x + r.w + 4)), y1 = Math.min(H, Math.ceil(r.y + r.h + 4));
   if (x1 <= x0 || y1 <= y0) return;
   dirty.rects.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
-  if (dirty.rects.length > 32) markAll();      // too many pieces: one full redraw is cheaper
+  if (dirty.rects.length > 200) markAll();     // runaway safety: render merges pieces and goes full when most of the screen changed
 }
 
 // --------------------------------------------------------------- #Lens
@@ -148,23 +159,8 @@ function lens(u, v) {
 // --------------------------------------------------------------- #Render (WebGL)
 let gl = null, prog = null, tex = {}, uni = {};
 const VS = 'attribute vec2 a;void main(){gl_Position=vec4(a,0.0,1.0);}';
-const FS = `
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-uniform sampler2D tCol, tHgt, tMr;
-uniform vec2 uRes, uTex;
-uniform float uBump;
-uniform float uFlash;   // marquee bulb light (0 = idle), driven by the light show
-uniform vec3 uFlare;    // drop-target lens flare: xy = slot centre (0..1), z = strength (0 = off)
-uniform vec2 uFlareAnim; // x = grow (0..1) since the letter came over the slot, y = time in seconds (drift / breathing)
-uniform vec3 uHeld;     // the letter being dragged is a light: xy = its centre (0..1), z = strength (0 = nothing held)
-const float K = ${LENS_K.toFixed(6)};
-const float PI = 3.14159265;
-vec2 lensF(vec2 uv){ vec2 p = uv*2.0-1.0; float r2 = dot(p,p); p *= (1.0+K*r2)/(1.0+K); return p*0.5+0.5; }
-float hash(float n){ return fract(sin(n*12.9898)*43758.5453); }
+// #Render: noise + lens-dirt pattern, shared by the dirt bake shader (it never changes, so it is drawn once into tDirt)
+const DIRT_GLSL = `
 float hash2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(hash2(i), hash2(i+vec2(1.0,0.0)), f.x), mix(hash2(i+vec2(0.0,1.0)), hash2(i+vec2(1.0,1.0)), f.x), f.y); }
@@ -184,6 +180,25 @@ float lensDirt(vec2 uv, float asp){
   float cspeck = step(0.7, h) * smoothstep(r, r * 0.3, length(fp - vec2(hash2(cell + 1.7), hash2(cell + 5.9))));
   return smudge * (1.0 + 1.5 * corner) + speck * 0.8 + cspeck * corner * 0.9 + corner * fbm(p * 6.0) * 0.5 + print;
 }
+`;
+const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D tCol, tHgt, tMr, tDirt;   // tDirt = lens dirt, baked once per screen size (bakeDirt)
+uniform vec2 uRes, uTex;
+uniform float uBump;
+uniform float uFlash;   // marquee bulb light (0 = idle), driven by the light show
+uniform float uDirt;    // #Effects: 1 = lens dust shows in light, 0 = switched off
+uniform vec3 uFlare;    // drop-target lens flare: xy = slot centre (0..1), z = strength (0 = off)
+uniform vec2 uFlareAnim; // x = grow (0..1) since the letter came over the slot, y = time in seconds (drift / breathing)
+uniform vec3 uHeld;     // the letter being dragged is a light: xy = its centre (0..1), z = strength (0 = nothing held)
+const float K = ${LENS_K.toFixed(6)};
+const float PI = 3.14159265;
+vec2 lensF(vec2 uv){ vec2 p = uv*2.0-1.0; float r2 = dot(p,p); p *= (1.0+K*r2)/(1.0+K); return p*0.5+0.5; }
+float hash(float n){ return fract(sin(n*12.9898)*43758.5453); }
 float hgt(vec2 s){ return texture2D(tHgt, s).r; }
 vec3 ggx(vec3 n, vec3 v, vec3 l, vec3 alb, float metal, float rough, vec3 F0){
   vec3 h = normalize(v+l);
@@ -269,13 +284,30 @@ void main(){
     dirtLit += exp(-hd / 0.05) * uHeld.z * 0.8;
     col += vec3(1.0, 0.8, 0.5) * (exp(-hd / 0.006) * 0.18 + exp(-hd / 0.03) * 0.08) * uHeld.z;   // soft halo, no streak / ghosts
   }
-  if (dirtLit > 0.0) col += vec3(1.0, 0.86, 0.62) * lensDirt(uv, asp) * dirtLit * 0.35;   // grease and dust show only in light
+  if (dirtLit > 0.0 && uDirt > 0.5) {      // grease and dust show only in light; pattern read from the baked texture
+    vec4 dt = texture2D(tDirt, gl_FragCoord.xy / uRes);
+    col += vec3(1.0, 0.86, 0.62) * (dt.r + dt.g / 255.0) * 4.0 * dirtLit * 0.35;
+  }
   vec2 q = uv*2.0-1.0;
   float edge = min(min(s.x,1.0-s.x),min(s.y,1.0-s.y));
   col *= smoothstep(0.0,0.015,edge)*(1.0-0.22*dot(q,q));
   gl_FragColor = vec4(col,1.0);
 }`;
 
+// Lens-dirt bake: same pattern as before, worked out once per pixel into a texture (value / 4 split over two bytes).
+const FS_DIRT = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 uRes, uTex;
+${DIRT_GLSL}
+void main(){
+  vec2 uv = vec2(gl_FragCoord.x/uRes.x, 1.0-gl_FragCoord.y/uRes.y);
+  float e = clamp(lensDirt(uv, uTex.x/uTex.y) / 4.0, 0.0, 1.0) * 255.0;
+  gl_FragColor = vec4(floor(e) / 255.0, fract(e), 0.0, 1.0);
+}`;
 // #Render | uses: gl | used by: initGL
 function compile(type, src) {
   const sh = gl.createShader(type);
@@ -318,11 +350,14 @@ function initGL() {
     gl.uniform1i(gl.getUniformLocation(prog, 'tCol'), 0);
     gl.uniform1i(gl.getUniformLocation(prog, 'tHgt'), 1);
     gl.uniform1i(gl.getUniformLocation(prog, 'tMr'), 2);
+    gl.uniform1i(gl.getUniformLocation(prog, 'tDirt'), 3);
+    initDirt(buf);
     uni.res = gl.getUniformLocation(prog, 'uRes');
     uni.flash = gl.getUniformLocation(prog, 'uFlash');
     uni.flare = gl.getUniformLocation(prog, 'uFlare');
     uni.flareAnim = gl.getUniformLocation(prog, 'uFlareAnim');
     uni.held = gl.getUniformLocation(prog, 'uHeld');
+    uni.dirt = gl.getUniformLocation(prog, 'uDirt');
     gl.uniform2f(gl.getUniformLocation(prog, 'uTex'), W, H);
     gl.uniform1f(gl.getUniformLocation(prog, 'uBump'), 18.0);
     stage.addEventListener('webglcontextlost', e => { e.preventDefault(); goFlat('The 3D view stopped working'); });
@@ -332,6 +367,46 @@ function initGL() {
     console.error('[WordGame] 3D view could not start:', err);
     return false;
   }
+}
+// #Render | uses: gl, prog, VS, FS_DIRT, compile, tex | used by: initGL
+// Program, texture and framebuffer for the lens-dirt bake (texture unit 3).
+function initDirt(buf) {
+  const dp = gl.createProgram();
+  gl.attachShader(dp, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(dp, compile(gl.FRAGMENT_SHADER, FS_DIRT));
+  gl.linkProgram(dp);
+  if (!gl.getProgramParameter(dp, gl.LINK_STATUS)) throw new Error('dirt shader link: ' + gl.getProgramInfoLog(dp));
+  const t = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, t);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  tex.dirt = { t, unit: 3, prog: dp, fb: gl.createFramebuffer(), buf, w: 0, h: 0,
+    res: gl.getUniformLocation(dp, 'uRes'), texSize: gl.getUniformLocation(dp, 'uTex'), a: gl.getAttribLocation(dp, 'a'), mainA: gl.getAttribLocation(prog, 'a') };
+}
+// #Render | uses: gl, prog, tex.dirt, stage, W, H | used by: resize
+// Draws the lens-dirt pattern once at the screen's pixel size. Runs again only when the screen size changes.
+function bakeDirt() {
+  const d = tex.dirt;
+  if (!d || (d.w === stage.width && d.h === stage.height)) return;
+  d.w = stage.width; d.h = stage.height;
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, d.t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, d.w, d.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, d.fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d.t, 0);
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  if (ok) {
+    gl.activeTexture(gl.TEXTURE4);         // keep unit 3 free of the texture being drawn into
+    gl.useProgram(d.prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, d.buf);
+    gl.enableVertexAttribArray(d.a); gl.vertexAttribPointer(d.a, 2, gl.FLOAT, false, 0, 0);
+    gl.viewport(0, 0, d.w, d.h);
+    gl.uniform2f(d.res, d.w, d.h); gl.uniform2f(d.texSize, W, H);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.useProgram(prog);
+  gl.enableVertexAttribArray(d.mainA); gl.vertexAttribPointer(d.mainA, 2, gl.FLOAT, false, 0, 0);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, d.t);
+  console.log(ok ? `[WordGame] Lens dirt drawn once at ${d.w}\u00d7${d.h}` : '[WordGame] Lens dirt could not be prepared: framebuffer incomplete');
 }
 // #Render | uses: gl, tex, C | used by: render (full redraw)
 function uploadFull() {
@@ -344,11 +419,37 @@ function uploadFull() {
 // #Render | uses: gl, tex, C | used by: render (partial redraw; only the changed rectangle is sent)
 function uploadRect(r) {
   for (const k of ['col', 'hgt', 'mr']) {
-    const img = C[k].getImageData(r.x, r.y, r.w, r.h);
     gl.activeTexture(gl.TEXTURE0 + tex[k].unit);
     gl.bindTexture(gl.TEXTURE_2D, tex[k].t);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, r.w, r.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(img.data.buffer));
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, gl.RGBA, gl.UNSIGNED_BYTE, C[k].getImageData(r.x, r.y, r.w, r.h));
   }
+}
+// #Render | uses: nothing | used by: render
+// Joins changed areas that touch or overlap (within 8 px) into one box, so each part of the screen is drawn and sent once.
+function mergeRects(list) {
+  const rs = list.slice();
+  for (let i = 0; i < rs.length; i++) {
+    for (let j = i + 1; j < rs.length; j++) {
+      const a = rs[i], b = rs[j];
+      if (a.x <= b.x + b.w + 8 && b.x <= a.x + a.w + 8 && a.y <= b.y + b.h + 8 && b.y <= a.y + a.h + 8) {
+        const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+        rs[i] = { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+        rs.splice(j, 1); j = i;              // the grown box may now touch ones already checked
+      }
+    }
+  }
+  return rs;
+}
+// What the scene draw in progress has to cover: everything, or only these boxes (draw functions skip what lies outside).
+const view = { all: true, rects: [] };
+// #Render | uses: view | used by: draw functions (drawBulbs, drawMarquee, drawBoxes, drawTray, drawRatio, drawStatus, buttons, drawSettling, drawChips)
+// Every test box is grown by VIEW_PAD on each side: soft (anti-aliased) edges spill past a shape's own box.
+const VIEW_PAD = 6;
+function inView(x, y, w, h) {
+  if (view.all) return true;
+  x -= VIEW_PAD; y -= VIEW_PAD; w += 2 * VIEW_PAD; h += 2 * VIEW_PAD;
+  for (const r of view.rects) if (x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y) return true;
+  return false;
 }
 // #Render #Fallback | uses: gl, stage, flat, C, flashLevel, flareState, heldLevel, drag | used by: render, resize
 function present() {
@@ -356,6 +457,7 @@ function present() {
     gl.viewport(0, 0, stage.width, stage.height);
     gl.uniform2f(uni.res, stage.width, stage.height);
     gl.uniform1f(uni.flash, flashLevel(performance.now()));
+    gl.uniform1f(uni.dirt, fx.dirt ? 1 : 0);
     const fl = flareState(); gl.uniform3f(uni.flare, fl[0], fl[1], fl[2]);
     gl.uniform2f(uni.flareAnim, drag ? drag.grow || 0 : 0, performance.now() / 1000);
     const hl = heldLevel(); gl.uniform3f(uni.held, drag ? (drag.x + drag.s / 2) / W : 0, drag ? (drag.y + drag.s / 2) / H : 0, hl);
@@ -365,20 +467,27 @@ function present() {
   }
 }
 let needPresent = false;              // redraw the screen only (no picture uploads), e.g. the moving lens flare
-// #Render | uses: dirty, needPresent, drawScene, uploadFull, uploadRect, present | used by: frame
+// #Render | uses: dirty, needPresent, mergeRects, view, SC, drawScene, uploadFull, uploadRect, present | used by: frame
 function render() {
   if (!dirty.full && !dirty.rects.length) { if (needPresent) { needPresent = false; present(); } return; }
   needPresent = false;
+  const rs = dirty.full ? null : mergeRects(dirty.rects);
+  if (rs && rs.reduce((a, r) => a + r.w * r.h, 0) > W * H * 0.4) dirty.full = true;   // most of the screen changed: one full pass is cheaper
   if (dirty.full) {
     drawScene(C);
     if (mode === 'gl') uploadFull();
-  } else {
-    for (const r of dirty.rects) {
-      for (const k of ['col', 'hgt', 'mr']) { C[k].save(); C[k].beginPath(); C[k].rect(r.x, r.y, r.w, r.h); C[k].clip(); }
-      drawScene(C);
-      for (const k of ['col', 'hgt', 'mr']) C[k].restore();
-      if (mode === 'gl') uploadRect(r);
+  } else {                                   // one scene draw for all changed areas together, clipped to them
+    for (const k of ['col', 'hgt', 'mr']) {
+      const x = C[k]; x.save(); x.beginPath();
+      for (const r of rs) x.rect(r.x, r.y, r.w, r.h);
+      x.clip();
+      for (const r of rs) x.drawImage(SC[k + 'C'], r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);   // cabinet under those areas only
     }
+    view.all = false; view.rects = rs;
+    drawScene(C, true);
+    view.all = true; view.rects = [];
+    for (const k of ['col', 'hgt', 'mr']) C[k].restore();
+    if (mode === 'gl') for (const r of rs) uploadRect(r);
   }
   dirty.full = false; dirty.rects = [];
   present();
@@ -388,14 +497,21 @@ function render() {
 // #Fallback | uses: stage, flat, notice, resize, markAll | used by: startup, webglcontextlost
 function goFlat(why) {
   console.warn('[WordGame] Using flat view. Reason:', why);
-  mode = 'flat';
-  stage.style.display = 'none';
-  flat.style.display = 'block';
+  glLost = true;
   notice.textContent = 'The 3D look is not available on this browser, so the game is shown flat. Everything still plays the same.';
   notice.style.display = 'block';
+  setView('flat');
+}
+// #Render #Fallback #Effects | uses: stage, flat, resize, markAll, glLost | used by: goFlat, applyFx (3D look switch), startup
+// Shows the 3D view or the flat one. The 3D view only comes back if it never failed.
+function setView(m) {
+  if (m === 'gl' && (glLost || !gl)) m = 'flat';
+  mode = m;
+  stage.style.display = m === 'gl' ? 'block' : 'none';
+  flat.style.display = m === 'gl' ? 'none' : 'block';
   resize(); markAll();
 }
-// #Render #Fallback | uses: stage, flat, present | used by: startup, window resize
+// #Render #Fallback | uses: stage, flat, bakeDirt, present | used by: startup, window resize
 function resize() {
   const cv = mode === 'gl' ? stage : flat;
   const vw = window.innerWidth, vh = window.innerHeight;
@@ -405,7 +521,7 @@ function resize() {
   cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
   cv.style.left = ((vw - cw) / 2) + 'px'; cv.style.top = ((vh - ch) / 2) + 'px';
   cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
-  if (mode === 'gl') present(); else markAll();
+  if (mode === 'gl') { bakeDirt(); present(); } else markAll();
 }
 
 // --------------------------------------------------------------- #Draw helpers
@@ -539,6 +655,7 @@ const SHOW = { kind: null, start: 0 };
 // #Show | uses: SHOW | used by: onUp (right letter), checkBox (word solved)
 // A word show is never cut short by a letter show.
 function startShow(kind) {
+  if (!fx.show) return;                  // #Effects: light show switched off
   const now = performance.now();
   if (kind === 'letter' && SHOW.kind === 'word' && now - SHOW.start < WORD_SHOW_MS) return;
   SHOW.kind = kind; SHOW.start = now;
@@ -576,6 +693,7 @@ function bulbStrips() {
 // #Draw #Show | uses: MARQUEE, bulbLevel, SHOW, showT, mixHex, gray, mrStyle | used by: drawScene
 // Bulbs along the marquee's top and bottom bezel, drawn live; brightness feeds the glow channel.
 function drawBulbs(T) {
+  if (!inView(MARQUEE.x, MARQUEE.y, MARQUEE.w, MARQUEE.h)) return;
   const now = performance.now(), t = showT(now);
   const white = SHOW.kind === 'word' && t != null && Math.floor(t / 200) % 2 === 1;
   let i = 0;
@@ -591,6 +709,7 @@ function drawBulbs(T) {
 }
 // #Draw | uses: textAll, font, PAL, game, settings, LEVEL_NAME, MULT | used by: drawScene
 function drawMarquee(T) {
+  if (!inView(MARQUEE.x, MARQUEE.y, MARQUEE.w, MARQUEE.h)) return;
   let s;
   if (game.screen === 'setup') s = 'SET UP YOUR GAME';
   else {
@@ -645,12 +764,14 @@ function drawSetup(T) {
   const f = font(28, true), f2 = font(26, true), c = PAL.brassText, ry = k => 166 + 70 * k + 29;   // rows 70 apart
   ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK', 'SUICIDE'].forEach((t, k) => textAll(T, t, 1255, ry(k), f2, c, null, 'left', 2));
   ['DIFFICULTY', 'WORD BOXES', 'TIMER', 'TIME LIMIT', 'HINTS', 'FREE LETTER', 'BETTING'].forEach((t, k) => textAll(T, t, 150, ry(k), f, c, null, 'left', 3));
-  if (rulesPage < 0 && wordsPage < 0) for (const b of ui.buttons) drawButton(T, b);
+  const over = rulesPage >= 0 || wordsPage >= 0 || fxOpen;   // a panel covers the setup screen
+  if (!over) for (const b of ui.buttons) drawButton(T, b);
   drawReport(T);
-  if (rulesPage < 0 && wordsPage < 0) textAll(T, 'SOUND', 860, TRAY.y + TRAY.h - 48, font(26, true), PAL.brassText, null, 'left', 3);
-  if (rulesPage < 0 && wordsPage < 0) textAll(T, 'LOAN', 860, TRAY.y + TRAY.h - 112, font(26, true), PAL.brassText, null, 'left', 3);
+  if (!over) textAll(T, 'SOUND', 860, TRAY.y + TRAY.h - 48, font(26, true), PAL.brassText, null, 'left', 3);
+  if (!over) textAll(T, 'LOAN', 860, TRAY.y + TRAY.h - 112, font(26, true), PAL.brassText, null, 'left', 3);
   if (rulesPage >= 0) drawRules(T);
   if (wordsPage >= 0) drawWordsPanel(T);
+  if (fxOpen) drawFx(T);
 }
 // #Draw #Import | uses: importLines, words, settings, textAll, font, PAL | used by: drawSetup
 // The import report lives in the tray window of the setup screen.
@@ -674,7 +795,7 @@ function drawTile(T, x, y, s, ch, lift, heat, glow) {
   if (ch) textAll(T, ch.toUpperCase(), x + s / 2, y + s / 2 + s * 0.03, font(s * 0.58, true), mixHex(PAL.ink, '#ffe08a', k), top - 0.1);
 }
 // #Game #Draw | uses: GLOW_MS | used by: drawBoxes
-function tileHeat(t, now) { return t.glowAt == null || now < t.glowAt ? 0 : 1 - (now - t.glowAt) / GLOW_MS; }   // starts when the letter first hits
+function tileHeat(t, now) { return !fx.hot || t.glowAt == null || now < t.glowAt ? 0 : 1 - (now - t.glowAt) / GLOW_MS; }   // #Effects: red-hot glow   // starts when the letter first hits
 // #Game | uses: settings.orderLock, game.boxes | used by: drawBoxes, onUp, autoPlace
 // Order lock: only the first unfinished word (left to right, top to bottom) is open. -1 = all open.
 function openBox() {
@@ -689,6 +810,7 @@ function drawBoxes(T) {
   game.boxes.forEach((bx, b) => {
     if (bx.gone) return;
     const r = lay.boxRects[b];
+    if (!inView(r.x - 30, r.y - 8, r.w + 38, r.h + 16)) return;   // includes the bet light left of the box
     const a = bx.done ? Math.max(0, bx.fade) : 1;
     for (const k of ['col', 'hgt', 'mr']) T[k].globalAlpha = a;
     bevelRect(T, r.x, r.y, r.w, r.h, 10, 7, 0.5, 0.7, brass(T, r.y, r.y + r.h), 1, 0.3);
@@ -725,7 +847,7 @@ function drawTray(T) {
   for (const t of game.tiles) {
     if (t.where.type !== 'tray' || t.anim) continue;   // #Settle: a wrong letter still on its way home is drawn by drawSettling
     const s = lay.slots[t.home];
-    drawTile(T, s.x, s.y, s.s, blank ? '' : t.ch, 0);
+    if (inView(s.x, s.y, s.s, s.s)) drawTile(T, s.x, s.y, s.s, blank ? '' : t.ch, 0);
   }
 }
 // #Game #Draw | uses: HINT_LIT_MS, HINT_FADE_MS | used by: drawHint
@@ -765,10 +887,10 @@ function dropGlowLevel() {
 }
 // #Render #Input | uses: drag.at, DROP_GLOW_MS | used by: present (shader uHeld), drawDrag
 // The held letter is a light: how bright (0..1), fading in quickly after pickup.
-function heldLevel() { return drag ? Math.min(1, (performance.now() - drag.at) / DROP_GLOW_MS) : 0; }
+function heldLevel() { return drag && fx.held ? Math.min(1, (performance.now() - drag.at) / DROP_GLOW_MS) : 0; }   // #Effects: held letter light
 // #Render | uses: dropGlowLevel, drag.target, lay.cells, W, H | used by: present
 function flareState() {
-  const a = dropGlowLevel();
+  const a = fx.flare ? dropGlowLevel() : 0;   // #Effects: lens flare switched off
   if (!a) return [0, 0, 0];
   const c = lay.cells[drag.target.b][drag.target.i];
   return [(c.x + c.s / 2) / W, (c.y + c.s / 2) / H, a];
@@ -783,9 +905,11 @@ function ratioText() {
 // #Draw #Game #Bet | uses: RATIO, CHIPS, game.chips, chipsFlashAt, CHIP_FLASH_MS, drawFrame, textAll, ratioText | used by: drawScene
 // Ratio window: bottom-left of the cabinet during play.
 function drawRatio(T) {
-  drawFrame(T, RATIO.x, RATIO.y, RATIO.w, RATIO.h);
-  textAll(T, ratioText(), RATIO.x + RATIO.w / 2, RATIO.y + 30, font(RATIO.w < 500 ? 18 : 22, true), PAL.cream, null, 'center', 1);
-  {                                      // #Bet chips window (every game)
+  if (inView(RATIO.x, RATIO.y, RATIO.w, RATIO.h)) {
+    drawFrame(T, RATIO.x, RATIO.y, RATIO.w, RATIO.h);
+    textAll(T, ratioText(), RATIO.x + RATIO.w / 2, RATIO.y + 30, font(RATIO.w < 500 ? 18 : 22, true), PAL.cream, null, 'center', 1);
+  }
+  if (inView(CHIPS.x, CHIPS.y, CHIPS.w, CHIPS.h)) {                                      // #Bet chips window (every game)
     drawFrame(T, CHIPS.x, CHIPS.y, CHIPS.w, CHIPS.h);
     const flash = performance.now() - chipsFlashAt < CHIP_FLASH_MS;   // #Chips: a chip just landed
     textAll(T, `CHIPS ${game.chips}`, CHIPS.x + CHIPS.w / 2, CHIPS.y + 30, font(flash ? 26 : 22, true), game.chips < 0 ? PAL.bad : flash ? '#fff4d0' : PAL.brassText, null, 'center', 2);
@@ -822,6 +946,7 @@ function statusParts() {
 // #Draw #Game | uses: STATUS, drawFrame, textAll, statusParts, fitStatus, font, PAL | used by: drawScene
 // Restrictor status window: bottom-centre during play, only when a restrictor is on.
 function drawStatus(T) {
+  if (!inView(STATUS.x, STATUS.y, STATUS.w, STATUS.h)) return;
   const parts = statusParts();
   if (!parts.length) return;
   drawFrame(T, STATUS.x, STATUS.y, STATUS.w, STATUS.h);
@@ -833,6 +958,13 @@ function drawStatus(T) {
 // Fits the status items inside the window: one line as large as fits (20 px down to 14), else two lines
 // (16 down to 11), else three (13 down to 9). Lines break only between items, where the lines come out most even. Returns { lines, px }.
 function fitStatus(T, parts, maxW, maxH) {
+  const key = parts.join('|') + '|' + maxW + '|' + maxH;
+  if (fitStatus.key === key) return fitStatus.out;   // same text, same window: same answer (text measuring is slow)
+  const out = fitStatusWork(T, parts, maxW, maxH);
+  fitStatus.key = key; fitStatus.out = out; return out;
+}
+// #Draw | uses: font | used by: fitStatus (works out the lines; fitStatus remembers the last answer)
+function fitStatusWork(T, parts, maxW, maxH) {
   const SEP = '   \u00b7   ', c = T.col;
   parts = parts.flatMap(q => q.split(SEP));   // a message that already holds several items can break between them too
   const width = (str, px) => { c.font = font(px, true); return c.measureText(str).width + str.length; };   // + 1 px letter spacing each
@@ -876,8 +1008,8 @@ function drawOver(T) {
   for (const b of ui.buttons) drawButton(T, b);
 }
 // #Draw | uses: SC, drawBulbs, drawMarquee, drawSetup, drawBoxes, drawTray, drawRatio, drawStatus, drawButton, drawHint, drawDrag, drawChips, drawPerf, drawOver | used by: render
-function drawScene(T) {
-  for (const k of ['col', 'hgt', 'mr']) T[k].drawImage(SC[k + 'C'], 0, 0);
+function drawScene(T, cabinetDone) {
+  if (!cabinetDone) for (const k of ['col', 'hgt', 'mr']) T[k].drawImage(SC[k + 'C'], 0, 0);
   drawBulbs(T);
   drawMarquee(T);
   if (game.screen === 'setup') { drawSetup(T); return; }
@@ -885,12 +1017,12 @@ function drawScene(T) {
   drawTray(T);
   drawRatio(T);
   drawStatus(T);
-  if (!game.over && !game.perfOpen) for (const b of ui.buttons) drawButton(T, b);
+  if (!game.over && !game.perfOpen) for (const b of ui.buttons) if (inView(b.x - 4, b.y - 4, b.w + 8, b.h + 8)) drawButton(T, b);
   drawSettling(T);
   drawHint(T);
   drawDrag(T);
   drawChips(T);
-  if (game.perfOpen) { if (game.loanOpen) drawLoan(T); else drawPerf(T); }
+  if (game.perfOpen) { if (game.loanOpen) drawLoan(T); else if (game.fxOpen) drawFx(T); else drawPerf(T); }
   if (game.over) drawOver(T);
 }
 
@@ -898,6 +1030,7 @@ function drawScene(T) {
 // #Layout #Setup | uses: settings (level, boxes, timed, time, hints, freeLetter, betting, loan, sound, volume, missLimit, rateFloor, wordClock, fadeTray, orderLock, suicide), rulesPage, RULES, wordsPage, wordsPages, store.solved, words, ui, startGame, picker | used by: startup, setup actions, toMenu, importText
 function layoutSetup() {
   const B = [];
+  if (fxOpen) { ui.buttons = fxButtons(() => { fxOpen = false; layoutSetup(); markAll(); }); return; }   // #Effects panel open
   if (wordsPage >= 0) {                  // #WordsPanel open: only its own buttons
     const pages = wordsPages();
     B.push({ x: 600, y: 850, w: 220, h: 64, label: 'Back', dis: wordsPage === 0, act: () => { wordsPage--; layoutSetup(); markAll(); } });
@@ -953,13 +1086,16 @@ function layoutSetup() {
   B.push({ x: 1428, y: sy, w: 56, h: 56, label: '+', dis: !settings.sound, act: () => { settings.volume = Math.min(5, settings.volume + 1); setVolume(); layoutSetup(); markAll(); } });
   B.push({ x: TRAY.x + TRAY.w - 250, y: TRAY.y + TRAY.h - 140, w: 220, h: 56, label: `Words ${Object.keys(store.solved).length}`,   // #WordsPanel: count on the button
     act: () => { wordsPage = 0; layoutSetup(); markAll(); } });
+  B.push({ x: 1350, y: TRAY.y + TRAY.h - 140, w: 220, h: 56, label: 'Effects', act: () => { fxOpen = true; layoutSetup(); markAll(); } });   // #Effects
   B.push({ x: TRAY.x + TRAY.w - 250, y: TRAY.y + TRAY.h - 76, w: 220, h: 56, label: 'Rules', act: () => { rulesPage = 0; layoutSetup(); markAll(); } });
   ui.buttons = B;
 }
 // #Layout #Game #Perf #Bet #Loan | uses: settings (incl. loan), game.perfOpen, game.loanOpen, game.chips, game.betPhase, RATIO, STATUS, BUY_COST, buyLetter, endBetPhase, endGame, openPerf, closePerf, openLoan, loanButtons | used by: startGame, frame (new board), openPerf, closePerf, onUp, toggleBet, buyLetter, endBetPhase
 function layoutPlay() {
   if (game.perfOpen && game.loanOpen) { ui.buttons = loanButtons(); return; }   // #Loan panel open
-  if (game.perfOpen) { ui.buttons = [{ x: 810, y: 850, w: 300, h: 70, label: 'Close', sel: true, act: closePerf }]; return; }
+  if (game.perfOpen && game.fxOpen) { ui.buttons = fxButtons(() => { game.fxOpen = false; closePerf(); }); return; }   // #Effects panel open
+  if (game.perfOpen) { ui.buttons = [{ x: 640, y: 850, w: 300, h: 70, label: 'Close', sel: true, act: closePerf },
+    { x: 980, y: 850, w: 300, h: 70, label: 'Effects', act: () => { game.fxOpen = true; layoutPlay(); markAll(); } }]; return; }
   // every game: Hits/Misses, status, CHIPS, BUY LETTER; Betting adds the BETTING switch (lit during the phase, dim after the reveal);
   // LOAN (when switched on at setup) takes a slice of the status window
   Object.assign(RATIO, { x: 80, w: 400 }); Object.assign(STATUS, { x: 495, w: settings.loan ? 300 : 430 });
@@ -1001,6 +1137,9 @@ function layoutBoard() {
   for (let k = 0; k < n; k++) lay.slots.push({ x: tx + (k % cols) * (s + g), y: ty + Math.floor(k / cols) * (s + g), s });
 }
 // #Layout #Game | uses: lay | used by: frame (fade redraw)
+// #Layout | uses: lay.slots | used by: onUp
+function slotRect(k) { const s = lay.slots[k]; return { x: s.x, y: s.y, w: s.s, h: s.s }; }
+// #Layout | uses: lay.boxRects | used by: frame, onUp
 function boxDirtyRect(b) { const r = lay.boxRects[b]; return { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 }; }
 // #Layout #Input | uses: lay, drag | used by: hitTile, onDown, frame (glow redraw)
 function tileRect(t) {
@@ -1118,7 +1257,7 @@ function onMove(e) {
   const cv = mode === 'gl' ? stage : flat;
   cv.style.cursor = drag ? 'grabbing' : (p.ok && (hitButton(p) || (game.screen === 'play' && !game.over && hitTile(p)))) ? 'pointer' : 'default';
 }
-// #Input #Game #Settle | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, settings.suicide, SUICIDE_COST, saveChips, spawnChips, sfx, startSettle, FALL_MS, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
+// #Input #Game #Settle #Render | uses: toLogical, drag, dropTarget, game, game.perf, game.chips, settings.suicide, SUICIDE_COST, saveChips, spawnChips, sfx, startSettle, FALL_MS, markDirty, boxDirtyRect, BOTTOM_ROW, lay, gameNow, startShow, checkBox, checkRestrictors, openBox, layoutPlay, markAll, eatClick | used by: pointerup / pointercancel
 // Drop rules: right letter on an empty cell = locks in for good and glows red hot (glowAt);
 // wrong letter, a filled cell, or anywhere else = straight back to its home spot in the tray.
 // #Bet word: any letter stays where dropped (a filled bet cell sends its old letter back to the tray).
@@ -1126,13 +1265,16 @@ function onUp(e) {
   if (!drag) return;
   const p = toLogical(e);
   const t = game.tiles[drag.id];
+  const doneBefore = game.boxes.filter(bx => bx.done).length;
+  markDirty({ x: drag.x - 6, y: drag.y - 6, w: drag.s + 12, h: drag.s + 12 });   // where the letter was let go
+  markDirty(slotRect(t.home));                                                     // its spot in the tray
   const c0 = e.type === 'pointerup' ? dropTarget() : null;   // lands where the letter's middle is (the glowing box)
   const open = openBox();
   const c = (c0 && open >= 0 && c0.b !== open) ? null : c0;   // Order lock: a word not open yet takes nothing, no miss
   const box = c ? game.boxes[c.b] : null;
   if (c && box.bet) {                    // #Bet word: the letter stays where it is dropped, not judged until Settle
     const old = box.cells[c.i];
-    if (old != null) game.tiles[old].where = { type: 'tray' };
+    if (old != null) { game.tiles[old].where = { type: 'tray' }; markDirty(slotRect(game.tiles[old].home)); }
     box.cells[c.i] = t.id;
     t.where = { type: 'cell', b: c.b, i: c.i };
     if (box.firstAt == null) box.firstAt = gameNow();
@@ -1140,7 +1282,7 @@ function onUp(e) {
   } else if (c && box.cells[c.i] == null && box.word[c.i] === t.ch) {
     box.cells[c.i] = t.id;
     t.where = { type: 'cell', b: c.b, i: c.i };
-    startSettle(t, 'lock', c);                         // #Settle: falls in and clinks; glow, light show and ding start on the first hit
+    if (fx.settle) startSettle(t, 'lock', c);          // #Settle (#Effects switch): falls in and clinks; glow, light show and ding start on the first hit
     t.glowAt = performance.now() + FALL_MS;
     setTimeout(() => startShow('letter'), FALL_MS);
     const pf = game.perf;
@@ -1152,7 +1294,7 @@ function onUp(e) {
   } else {
     if (c && box.cells[c.i] == null) {                // wrong letter on an empty cell = miss
       game.perf.misses++; game.perf.streak = 0; sfx('thunk', { delay: FALL_MS / 1000 });
-      startSettle(t, 'reject', c);                    // #Settle: rattles in the slot, then flies back to the tray
+      if (fx.settle) startSettle(t, 'reject', c);     // #Settle (#Effects switch): rattles in the slot, then flies back to the tray
       if (settings.suicide) {                         // Suicide restrictor: every miss costs a chip
         game.chips -= SUICIDE_COST; saveChips(); spawnChips('drop', SUICIDE_COST, 0, 0, true);   // frowny chip
         game.betMsg = `Miss: \u2212${SUICIDE_COST} chip (Suicide)`;
@@ -1162,10 +1304,11 @@ function onUp(e) {
   }
   drag = null;
   eatClick = true; setTimeout(() => { eatClick = false; }, 0);
-  if (c) checkBox(c.b);
+  if (c) { checkBox(c.b); markDirty(boxDirtyRect(c.b)); markDirty({ x: lay.boxRects[c.b].x - 30, y: lay.boxRects[c.b].y, w: 30, h: lay.boxRects[c.b].h }); }
   checkRestrictors();
   if (!game.over && !game.perfOpen) layoutPlay();   // BUY LETTER availability
-  markAll();
+  markDirty(BOTTOM_ROW);                             // hits/misses, status, chips, buttons
+  if (game.boxes.filter(bx => bx.done).length !== doneBefore) markAll();   // a word was solved: other words can open (Order lock), free letters move
 }
 // #Input #Bet | uses: toLogical, hitButton, eatClick, game.betPhase, betLight, toggleBet, ensureAudio, sfx | used by: click
 function onClick(e) {
@@ -1208,7 +1351,7 @@ function startGame() {
     perf: newPerf(), perfOpen: false, chips: store.chips || 0, betMsg: '', betPhase: settings.betting });   // chips come from the saved bank; #Bet: one-time opening phase
   flyChips.length = 0;
   game.betMsg = `Chips carried over: ${game.chips}`;   // provenance: what this game started with, on screen
-  game.loanOpen = false;
+  game.loanOpen = false; game.fxOpen = false;
   if (store.owed > 0) {                                  // #Loan: still owed from an earlier game -> interest
     const add = Math.max(LOAN_MIN_INTEREST, Math.ceil(store.owed * LOAN_RATE));
     store.owed += add; saveStore();
@@ -1315,6 +1458,7 @@ function frame() {
     });
     for (const t of game.tiles) {          // locked-in letters cooling: redraw only those, then once more when cool
       if (t.glowAt == null || t.where.type !== 'cell') continue;
+      if (!fx.hot) { t.glowAt = null; markDirty(tileRect(t)); continue; }   // #Effects: no glow, nothing to cool
       if (now - t.glowAt >= GLOW_MS) t.glowAt = null;
       markDirty(tileRect(t));
     }
@@ -1330,7 +1474,7 @@ function frame() {
   if (drag) {                            // lens flare: grows from the moment the letter is over a slot (over 1.5 s), settles in 0.2 s off it
     const dt = Math.min(100, now - (frame.last || now));
     drag.grow = drag.target ? Math.min(1, drag.grow + dt / FLARE_GROW_MS) : Math.max(0, drag.grow - dt / FLARE_SETTLE_MS);
-    if (drag.target || drag.grow > 0) needPresent = true;   // flare moves every frame while it shows
+    if (fx.flare && (drag.target || drag.grow > 0)) needPresent = true;   // flare moves every frame while it shows
     if (now - drag.at < DROP_GLOW_MS + 40) markDirty({ x: drag.x - 4, y: drag.y - 4, w: drag.s + 8, h: drag.s + 8 });   // held glow fading in
   }
   frame.last = now;
@@ -1339,7 +1483,7 @@ function frame() {
 }
 
 // --------------------------------------------------------------- #Sound (all made in code, no files)
-let actx = null, master = null, quietWordSfx = false;
+let actx = null, master = null, noiseBuf = null, quietWordSfx = false;
 const sfxCount = {};                  // how many times each sound has played (debug handle WG.sfx)
 // #Sound | uses: settings.sound, settings.volume | used by: onDown, onClick (first click starts sound)
 // Browsers only allow sound after the player clicks, so the sound engine starts on the first click.
@@ -1349,6 +1493,8 @@ function ensureAudio() {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       actx = new AC(); master = actx.createGain(); master.connect(actx.destination);
+      noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);   // 1 s of white noise, made once, shared by every sound
+      const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       console.log('[WordGame] Sound engine started');
     }
     if (actx.state === 'suspended') actx.resume();
@@ -1364,15 +1510,16 @@ function tone(type, f0, f1, t0, dur, gain, out) {
   if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
   g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   o.connect(g); g.connect(out || master); o.start(t0); o.stop(t0 + dur + 0.02);
+  o.onended = () => { o.disconnect(); g.disconnect(); };   // finished: unhook so it can be freed at once
 }
-// #Sound | uses: actx | used by: sfx voices
+// #Sound | uses: actx, noiseBuf, master | used by: sfx voices
 function noise(t0, dur, gain, ftype, freq, q) {
-  const n = Math.max(1, Math.floor(actx.sampleRate * dur)), buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0);
-  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
   const src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
-  src.buffer = buf; f.type = ftype; f.frequency.value = freq; f.Q.value = q || 1;
+  src.buffer = noiseBuf; f.type = ftype; f.frequency.value = freq; f.Q.value = q || 1;
   g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  src.connect(f); f.connect(g); g.connect(master); src.start(t0); src.stop(t0 + dur + 0.02);
+  src.connect(f); f.connect(g); g.connect(master);
+  src.start(t0, Math.random() * Math.max(0, 1 - dur - 0.03)); src.stop(t0 + dur + 0.02);   // a random slice of the shared noise
+  src.onended = () => { src.disconnect(); f.disconnect(); g.disconnect(); };
 }
 // #Sound | uses: actx, tone, noise, settings.sound, sfxCount | used by: onClick, onUp, checkBox, endBetPhase, toggleBet, spawnChips, stepChips
 // name: click | start | ding (opt.step = streak) | clink (opt.gain) | thunk | place | clack (opt.low, opt.delay) | word | jackpot
@@ -1418,6 +1565,11 @@ let chipsFlashAt = -1e9;
 // back down past it and off the bottom. frown = print a frowny face on the chip (Suicide misses).
 function spawnChips(kind, n, x, y, frown) {
   const now = performance.now(), cx = CHIPS.x + CHIPS.w / 2, cy = CHIPS.y + CHIPS.h / 2;
+  if (!fx.chips) {                         // #Effects: flying chips off. The sounds still play; CHIPS just updates.
+    if (kind === 'in') { chipsFlashAt = now; sfx('clack'); }
+    else for (let k = 0; k < Math.min(n, CHIP_CAP); k++) sfx('clack', { low: kind === 'drop', delay: k * 0.07 });
+    markDirty(CHIPS); return;
+  }
   for (let k = 0; k < Math.min(n, CHIP_CAP); k++) {
     const c = { kind, start: now + k * 70, drift: (Math.random() - 0.5) * (frown ? 120 : 260), frown: !!frown,
       ms: frown ? FROWN_MS : CHIP_MS[kind] };   // frowny chips stay up longer
@@ -1473,6 +1625,7 @@ function drawChips(T) {
   for (const c of flyChips) {
     const st = chipState(c, now);
     if (st.t < 0 || st.t >= 1) continue;
+    const cr = chipRect(st); if (!inView(cr.x, cr.y, cr.w, cr.h)) continue;
     drawChip(T, st.x, st.y, CHIP_R * st.s, st.ang, st.a, c.frown);
   }
 }
@@ -1538,7 +1691,7 @@ function drawPosed(T, t, q, heat) {
 // Wrong letters still rattling or on their way home (drawn above the tray).
 function drawSettling(T) {
   const now = performance.now();
-  for (const t of game.tiles) if (t.anim && t.anim.kind === 'reject') drawPosed(T, t, settlePose(t.anim, now), 0);
+  for (const t of game.tiles) if (t.anim && t.anim.kind === 'reject' && t.anim.last && inView(t.anim.last.x, t.anim.last.y, t.anim.last.w, t.anim.last.h)) drawPosed(T, t, settlePose(t.anim, now), 0);
 }
 // #Settle #Core | uses: game.tiles, game.boxes, lay, settlePose, markDirty, SETTLE_MS, FALL_MS, BACK_MS | used by: frame
 // Redraws only where moving letters were and are; ends each animation when it is done.
@@ -1555,6 +1708,36 @@ function stepSettle(now) {
     markDirty(r); a.last = r;
     if (now - a.at >= SETTLE_MS + (a.kind === 'reject' ? BACK_MS : 0)) { t.anim = null; markDirty(r); }
   }
+}
+
+// --------------------------------------------------------------- #Effects (switch each effect off to lighten the load)
+// #Effects | uses: fx, saveStore, setView, SHOW, bulbStrips, markDirty, markAll | used by: fxButtons
+function setFx(key, on) {
+  fx[key] = on; saveStore();
+  console.log(`[WordGame] Effect "${key}" switched ${on ? 'on' : 'off'}`);
+  if (key === 'threeD') setView(on ? 'gl' : 'flat');
+  if (key === 'show' && !on) { SHOW.kind = null; for (const r of bulbStrips()) markDirty(r); }
+  markAll();
+}
+// #Effects #Layout | uses: FX_LIST, fx, setFx, glLost, gl | used by: layoutSetup, layoutPlay
+function fxButtons(close) {
+  const B = [], relayout = () => (game.screen === 'setup' ? layoutSetup() : layoutPlay());
+  FX_LIST.forEach(([k], i) => {
+    const y = 290 + i * 64, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
+    B.push({ x: 1080, y, w: 110, h: 54, label: 'On', sel: fx[k] && !stuck, dis: stuck, act: () => { setFx(k, true); relayout(); } });
+    B.push({ x: 1200, y, w: 110, h: 54, label: 'Off', sel: !fx[k] || stuck, dis: stuck, act: () => { setFx(k, false); relayout(); } });
+  });
+  B.push({ x: 810, y: 822, w: 300, h: 66, label: 'Close', sel: true, act: close });
+  return B;
+}
+// #Effects #Draw | uses: FX_LIST, drawFrame, textAll, font, PAL, drawButton, ui.buttons | used by: drawSetup, drawScene
+function drawFx(T) {
+  T.col.fillStyle = 'rgba(0,0,0,0.6)'; T.col.fillRect(0, 0, W, H);
+  drawFrame(T, 520, 165, 880, 745);
+  textAll(T, 'EFFECTS', W / 2, 218, font(40, true), PAL.brassText, null, 'center', 5);
+  textAll(T, 'Switch effects off to make the game lighter on your computer.', W / 2, 260, font(20), PAL.soft, null);
+  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 290 + i * 64 + 29, font(24, true), PAL.brassText, null, 'left', 2));
+  for (const b of ui.buttons) drawButton(T, b);
 }
 
 // --------------------------------------------------------------- #Loan (switched on at setup; LOAN button during play)
@@ -1814,6 +1997,12 @@ const RULES = [
     'PERF: pauses the game and shows how you are doing. End Game: finishes a game that has no timer.',
     'When a game ends, the panel says why, with your score. Play Again starts a new game with the same settings. Menu goes back to the setup screen.',
     'If your browser cannot show the 3D look, the game is shown flat with a note at the top. Everything still plays the same.' ] },
+  { title: 'EFFECTS', lines: [
+    'EFFECTS on the setup screen, or in the PERF panel during play, switches each effect on or off. Your choices are remembered.',
+    'Switching effects off makes the game lighter on your computer. The game plays the same either way.',
+    'Marquee light show, lens flare, lens dust, held letter light and red-hot glow are lights. Off, they stay dark.',
+    'Coin-drop settle off: letters snap straight in. Flying chips off: CHIPS updates without chips flying.',
+    '3D look off: the game is shown flat. This saves the most.' ] },
   { title: 'LOANS', lines: [
     'Turn LOAN on at the bottom of the setup screen. A LOAN button then appears on the bottom row during play.',
     'LOAN pauses the game and opens the loans panel. Choose an amount with \u2212 and +, then TAKE.',
@@ -1866,7 +2055,8 @@ function blankStore() {
   return { v: 1, hits: 0, misses: 0, games: 0, words: 0, len: {}, wpmBest: 0, wpmSum: 0, wpmGames: 0,
     best: { easy: 0, medium: 0, hard: 0 }, streakBest: 0, chips: 0,   // chips: the player's bank, kept between games
     solved: {},     // every word ever solved: { n, best, total, timed, first, last, level }
-    owed: 0 };      // #Loan: chips owed on loans, grows 10% each new game until paid
+    owed: 0,        // #Loan: chips owed on loans, grows 10% each new game until paid
+    fx: Object.fromEntries(FX_LIST.map(([k]) => [k, true])) };   // #Effects: every effect starts on
 }
 let storeOK = true;
 // #Perf | uses: PERF_KEY, blankStore | used by: startup (store)
@@ -1880,6 +2070,7 @@ function loadStore() {
     const s = Object.assign(blankStore(), d);
     s.best = Object.assign(blankStore().best, d.best);
     if (!s.solved || typeof s.solved !== 'object') s.solved = {};
+    s.fx = Object.assign(blankStore().fx, d.fx);   // #Effects: saved switches; any new effect starts on
     console.log('[WordGame] Progress loaded:', s);
     return s;
   } catch (err) {
@@ -1889,6 +2080,7 @@ function loadStore() {
   }
 }
 const store = loadStore();
+const fx = store.fx;                  // #Effects switches, saved with progress
 // #Perf | uses: PERF_KEY, store | used by: commitPerf
 function saveStore() {
   try { localStorage.setItem(PERF_KEY, JSON.stringify(store)); storeOK = true; }
@@ -2172,6 +2364,7 @@ function loadBuiltin() {
   loadBuiltin();
   layoutSetup();
   if (!initGL()) goFlat('WebGL not available');
+  else if (!fx.threeD) { console.log('[WordGame] 3D look switched off in Effects: flat view'); setView('flat'); }
   for (const cv of [stage, flat]) {
     cv.addEventListener('pointerdown', onDown);
     cv.addEventListener('pointermove', onMove);
