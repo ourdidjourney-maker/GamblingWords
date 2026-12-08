@@ -43,6 +43,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Sound    sound effects made in code (no files); starts on first click
      #Chips    flying 3D poker chips (show only, never changes the count)
      #Settle   letter drop: falls into the slot, clinks on its corners and settles in 1 s; a wrong letter then flies home
+     #Reels    solved word: cells spin like slot-machine reels, left to right, and land on smileys; REEL timer block
      #Effects  EFFECTS panel (setup, and PERF during play): 8 effects switched on/off, saved in the browser
      #Loan     loans: LOAN switch at setup, LOAN button + panel in play, borrow as often as wanted, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
@@ -66,7 +67,17 @@ const LENS_K = 0.2;                  // #Lens constant, shared by lens() and the
 const DROP_GLOW_MS = 120;
 const FLARE_GROW_MS = 1500, FLARE_SETTLE_MS = 200;   // lens flare starts growing the moment the letter is over a slot            // drop-target ring fades in this fast once a letter is in position
 const SETTLE_MS = 1000, FALL_MS = 100, BACK_MS = 350;   // #Settle: letter falls in, clinks on its corners, rests by 1 s; a wrong one then flies home
-const FADE_MS = 1500;                // how long a finished box takes to fade away
+// #Reels timer system: every time for the slot-machine reels on a solved word (milliseconds). Change these to tune it.
+const REEL = {
+  START_MS: 0,          // wait after the word is solved before the first cell starts spinning
+  SPIN_MS: 900,         // how long each cell spins before it lands
+  STAGGER_MS: 220,      // how much later each next cell (left to right) starts
+  SYMBOL_MS: 70,        // how long one symbol takes to pass at full speed (smaller = faster spin)
+  NEXT_BOARD_MS: 600,   // pause after the round's last reel lands before the next board is dealt
+  TICK_GAP_MS: 40 };    // the spinning tick plays at most this often (all reels together)
+const REEL_SYMBOLS = ['\u{1F352}', '\u{1F34B}', '\u{1F514}', '\u2B50', '\u{1F48E}', '\u{1F340}', '\u{1F349}', '\u{1F3B2}', '\u{1F4B0}', '\u{1F347}', '\u{1F3B0}', '\u{1F34A}'];
+const REEL_LAND = '\u{1F600}';         // every cell lands on this smiley
+const EMOJI_FF = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
 const GLOW_MS = 4000;                // a locked-in letter cools from red hot to ivory over this long
 const HINT_LIT_MS = 20000;           // hovered word's hint letter stays fully lit this long
 const HINT_FADE_MS = 10000;          // then fades out over this long (30 s total)
@@ -94,7 +105,7 @@ const RATIO = { x: 80, y: 978, w: 620, h: 58 };     // hits/misses window during
 const CHIPS = { x: 940, y: 978, w: 200, h: 58 };
 // #Effects: each one can be switched off in the EFFECTS panel to lighten the load on the computer
 const FX_LIST = [['show', 'Marquee light show'], ['flare', 'Lens flare'], ['dirt', 'Lens dust'], ['held', 'Held letter light'],
-  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['threeD', '3D look']];
+  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['threeD', '3D look']];
 let fxOpen = false;                  // #Effects panel open over the setup screen
 let glLost = false;                  // the 3D view failed or stopped: the 3D look cannot be switched back on
 const BOTTOM_ROW = { x: 70, y: 968, w: 1780, h: 80 };   // #Render: the whole bottom row during play (windows + buttons)    // #Bet chips window (Betting mode only)
@@ -805,15 +816,12 @@ function openBox() {
 }
 // #Game | uses: settings.fadeTray, game.boardAt, gameNow, FADE_TRAY_MS | used by: drawTray, frame
 function trayBlank() { return settings.fadeTray && !!game.perf && gameNow() - game.boardAt >= FADE_TRAY_MS; }
-// #Draw #Game | uses: game.boxes, game.tiles, lay, bevelRect, brass, PAL, drawTile, drawPosed, settlePose, tileHeat, openBox, game.betPhase, betLight, gray, mrStyle, rrPath, drag.target, dropGlowLevel | used by: drawScene
+// #Draw #Game | uses: game.boxes, game.tiles, lay, bevelRect, brass, PAL, drawTile, drawPosed, reelCell, drawReel, settlePose, tileHeat, openBox, game.betPhase, betLight, gray, mrStyle, rrPath, drag.target, dropGlowLevel | used by: drawScene
 function drawBoxes(T) {
   const now = performance.now(), open = openBox();
   game.boxes.forEach((bx, b) => {
-    if (bx.gone) return;
     const r = lay.boxRects[b];
     if (!inView(r.x - 30, r.y - 8, r.w + 38, r.h + 16)) return;   // includes the bet light left of the box
-    const a = bx.done ? Math.max(0, bx.fade) : 1;
-    for (const k of ['col', 'hgt', 'mr']) T[k].globalAlpha = a;
     bevelRect(T, r.x, r.y, r.w, r.h, 10, 7, 0.5, 0.7, brass(T, r.y, r.y + r.h), 1, 0.3);
     lay.cells[b].forEach((c, i) => {
       bevelRect(T, c.x, c.y, c.s, c.s, 5, 5, 0.7, 0.32, PAL.glass, 0, 0.08);
@@ -825,11 +833,12 @@ function drawBoxes(T) {
           x.fillStyle = k === 'col' ? '#ffcf70' : mrStyle(0, 0.25, 0.95); x.fill(); x.globalAlpha = 1;
         }
       }
+      const rs = bx.done ? reelCell(bx, i, now) : null;   // #Reels: a solved word's cells spin and land on a smiley
+      if (rs && rs.state !== 'letter') { drawReel(T, c, bx, i, rs); return; }
       if (id != null) { const tt = game.tiles[id];
         if (tt.anim) drawPosed(T, tt, settlePose(tt.anim, now), tileHeat(tt, now));   // #Settle: still clinking into place
         else drawTile(T, c.x + 3, c.y + 3, c.s - 6, tt.ch, 0, tileHeat(tt, now)); }
     });
-    for (const k of ['col', 'hgt', 'mr']) T[k].globalAlpha = 1;
     if (open >= 0 && b !== open && !bx.done) { T.col.fillStyle = 'rgba(0,0,0,0.5)'; T.col.fillRect(r.x, r.y, r.w, r.h); }   // not open yet
     if (game.betPhase && !bx.done) {        // #Bet light (betting phase only): brass ring, dark when off, glowing red when bet
       const L = betLight(b);
@@ -1337,7 +1346,7 @@ function dealBoard() {
   if (pool.length < n) { game.used.clear(); pool = list.slice(); }
   const chosen = shuffle(pool).slice(0, n);
   chosen.forEach(w => game.used.add(w));
-  game.boxes = chosen.map(w => ({ word: w, cells: Array(w.length).fill(null), done: false, gone: false, fade: 1, fadeStart: 0,
+  game.boxes = chosen.map(w => ({ word: w, cells: Array(w.length).fill(null), done: false, reelAt: 0, reelSettled: false, reelTick: [], reelStop: [],
     hintIdx: Math.floor(Math.random() * w.length), hintAt: null, firstAt: null, bet: false }));
   game.tiles = shuffle(chosen.join('').split('')).map((ch, k) => ({ id: k, ch, home: k, where: { type: 'tray' } }));
   game.board++;
@@ -1371,7 +1380,7 @@ function checkBox(b) {
   const bx = game.boxes[b];
   if (bx.done || bx.bet || bx.cells.some(id => id == null)) return;   // bet words are decided by Settle
   if (bx.cells.map(id => game.tiles[id].ch).join('') !== bx.word) return;
-  bx.done = true; bx.fadeStart = performance.now();
+  bx.done = true; bx.reelAt = performance.now(); markDirty(MARQUEE);   // #Reels start; score shows at once
   game.score += bx.word.length * 10 * MULT[settings.level];
   game.spelled++;
   startShow('word');
@@ -1440,17 +1449,13 @@ function frame() {
         if (l <= 0) endGame('wordclock');
       }
     }
-    let allGone = game.boxes.length > 0;
+    let allDone = game.boxes.length > 0, lastEnd = 0;
     game.boxes.forEach((bx, b) => {
-      if (bx.done && !bx.gone) {
-        bx.fade = 1 - (now - bx.fadeStart) / FADE_MS;
-        if (bx.fade <= 0) {
-          bx.gone = true;
-          game.tiles.forEach(t => { if (t.where.type === 'cell' && t.where.b === b) t.where = { type: 'gone' }; });
-        }
-        markDirty(boxDirtyRect(b)); markDirty(MARQUEE);
-      }
-      if (!bx.gone) allGone = false;
+      if (bx.done) {                       // #Reels: redraw a solved word while its reels spin, then once landed
+        const end = reelEnd(bx);
+        lastEnd = Math.max(lastEnd, end);
+        if (!bx.reelSettled) { stepReel(bx, now); markDirty(boxDirtyRect(b)); if (now >= end) bx.reelSettled = true; }
+      } else allDone = false;
       if (bx.hintAt != null) {             // hint: redraw only during its 10 s fade, plus once when it ends
         const t = now - bx.hintAt, c = lay.cells[b][bx.hintIdx];
         if (t >= HINT_LIT_MS + HINT_FADE_MS) { bx.hintAt = null; markDirty({ x: c.x, y: c.y, w: c.s, h: c.s }); }
@@ -1463,7 +1468,7 @@ function frame() {
       if (now - t.glowAt >= GLOW_MS) t.glowAt = null;
       markDirty(tileRect(t));
     }
-    if (allGone && !game.over) { dealBoard(); layoutPlay(); markAll(); }
+    if (allDone && !game.over && now >= lastEnd + REEL.NEXT_BOARD_MS) { dealBoard(); layoutPlay(); markAll(); }   // round won: next board once the last reel has landed
   }
   if (SHOW.kind) {                       // light show: redraw only the two bulb strips while it runs, then once to settle
     if (showT(now) == null) SHOW.kind = null;
@@ -1523,7 +1528,7 @@ function noise(t0, dur, gain, ftype, freq, q) {
   src.onended = () => { src.disconnect(); f.disconnect(); g.disconnect(); };
 }
 // #Sound | uses: actx, tone, noise, settings.sound, sfxCount | used by: onClick, onUp, checkBox, endBetPhase, toggleBet, spawnChips, stepChips
-// name: click | start | ding (opt.step = streak) | clink (opt.gain) | thunk | place | clack (opt.low, opt.delay) | word | jackpot
+// name: click | start | ding (opt.step = streak) | clink (opt.gain) | tick | clunk | thunk | place | clack (opt.low, opt.delay) | word | jackpot
 function sfx(name, opt) {
   sfxCount[name] = (sfxCount[name] || 0) + 1;
   if (!actx || !settings.sound) return;
@@ -1543,6 +1548,8 @@ function sfx(name, opt) {
         tone('sine', 2650 * p, 2550 * p, t, 0.09, 0.16 * g); tone('sine', 4150 * p, 4050 * p, t, 0.05, 0.07 * g);
         noise(t, 0.015, 0.22 * g, 'bandpass', 5200 * p, 4); break;
       }
+      case 'tick': tone('square', 1900, 1700, t, 0.012, 0.035); break;            // #Reels: a symbol passing
+      case 'clunk': tone('sine', 190, 105, t, 0.1, 0.45); noise(t, 0.04, 0.25, 'lowpass', 900, 1); break;   // #Reels: a cell landing
       case 'thunk': tone('sine', 120, 65, t, 0.16, 0.6); noise(t, 0.06, 0.2, 'lowpass', 500, 1); break;
       case 'clack': {
         const p = (o.low ? 0.7 : 1) * (0.9 + Math.random() * 0.2);
@@ -1711,6 +1718,51 @@ function stepSettle(now) {
   }
 }
 
+// --------------------------------------------------------------- #Reels (solved word spins like a slot machine and lands on smileys)
+// #Reels | uses: REEL, fx | used by: reelCell, frame
+// When the word's last reel lands (with Slot-machine reels off: the moment it was solved).
+function reelEnd(bx) { return bx.reelAt + (fx.reels ? REEL.START_MS + (bx.word.length - 1) * REEL.STAGGER_MS + REEL.SPIN_MS : 0); }
+// #Reels | uses: REEL, fx | used by: drawBoxes, stepReel
+// One cell of a solved word right now: 'letter' (its turn has not come), 'spin' (p = symbols passed of n), or 'done'.
+function reelCell(bx, i, now) {
+  if (!fx.reels) return { state: 'done' };                     // #Effects off: smileys appear at once
+  const start = bx.reelAt + REEL.START_MS + i * REEL.STAGGER_MS, u = (now - start) / REEL.SPIN_MS;
+  if (u < 0) return { state: 'letter' };
+  if (u >= 1) return { state: 'done' };
+  const n = Math.max(3, Math.round(REEL.SPIN_MS / REEL.SYMBOL_MS));
+  return { state: 'spin', p: n * (1 - Math.pow(1 - u, 3)), n };   // fast at first, slowing to a stop on the smiley
+}
+// #Reels #Draw | uses: REEL_SYMBOLS, REEL_LAND, EMOJI_FF | used by: drawBoxes
+// The reel inside one glass cell: symbols roll down from the top; it ends on the smiley.
+function drawReel(T, c, bx, i, rs) {
+  const x = c.x + 5, y = c.y + 5, s = c.s - 10, cx = c.x + c.s / 2, cy = c.y + c.s / 2, x0 = T.col;
+  const sym = k => (rs.state === 'done' || k >= rs.n) ? REEL_LAND : REEL_SYMBOLS[(k + i * 5 + bx.word.length) % REEL_SYMBOLS.length];
+  x0.save(); x0.beginPath(); x0.rect(x, y, s, s); x0.clip();
+  x0.font = Math.round(c.s * 0.6) + 'px ' + EMOJI_FF; x0.textAlign = 'center'; x0.textBaseline = 'middle'; x0.fillStyle = '#ffffff';
+  if (rs.state === 'done') x0.fillText(REEL_LAND, cx, cy + c.s * 0.03);
+  else {
+    const k = Math.floor(rs.p), f = rs.p - k;
+    x0.fillText(sym(k), cx, cy + c.s * 0.03 + f * s);           // the symbol leaving at the bottom
+    x0.fillText(sym(k + 1), cx, cy + c.s * 0.03 + (f - 1) * s); // the next one coming in at the top
+  }
+  const g = x0.createLinearGradient(0, y, 0, y + s);            // drum shading: darker toward top and bottom
+  g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(0.25, 'rgba(0,0,0,0)'); g.addColorStop(0.75, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.55)');
+  x0.fillStyle = g; x0.fillRect(x, y, s, s);
+  x0.restore();
+}
+// #Reels #Sound | uses: reelCell, REEL, sfx | used by: frame
+// Tick as symbols pass (at most every TICK_GAP_MS, all reels together); clunk as each cell lands.
+function stepReel(bx, now) {
+  if (!fx.reels) return;
+  for (let i = 0; i < bx.word.length; i++) {
+    const rs = reelCell(bx, i, now);
+    if (rs.state === 'spin') {
+      const k = Math.floor(rs.p);
+      if (k !== bx.reelTick[i]) { bx.reelTick[i] = k; if (now - (stepReel.lastTick || 0) >= REEL.TICK_GAP_MS) { stepReel.lastTick = now; sfx('tick'); } }
+    } else if (rs.state === 'done' && !bx.reelStop[i]) { bx.reelStop[i] = true; sfx('clunk'); }
+  }
+}
+
 // --------------------------------------------------------------- #Effects (switch each effect off to lighten the load)
 // #Effects | uses: fx, saveStore, setView, SHOW, bulbStrips, markDirty, markAll | used by: fxButtons
 function setFx(key, on) {
@@ -1724,7 +1776,7 @@ function setFx(key, on) {
 function fxButtons(close) {
   const B = [], relayout = () => (game.screen === 'setup' ? layoutSetup() : layoutPlay());
   FX_LIST.forEach(([k], i) => {
-    const y = 290 + i * 64, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
+    const y = 280 + i * 58, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
     B.push({ x: 1080, y, w: 110, h: 54, label: 'On', sel: fx[k] && !stuck, dis: stuck, act: () => { setFx(k, true); relayout(); } });
     B.push({ x: 1200, y, w: 110, h: 54, label: 'Off', sel: !fx[k] || stuck, dis: stuck, act: () => { setFx(k, false); relayout(); } });
   });
@@ -1737,7 +1789,7 @@ function drawFx(T) {
   drawFrame(T, 520, 165, 880, 745);
   textAll(T, 'EFFECTS', W / 2, 218, font(40, true), PAL.brassText, null, 'center', 5);
   textAll(T, 'Switch effects off to make the game lighter on your computer.', W / 2, 260, font(20), PAL.soft, null);
-  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 290 + i * 64 + 29, font(24, true), PAL.brassText, null, 'left', 2));
+  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 280 + i * 58 + 27, font(24, true), PAL.brassText, null, 'left', 2));
   for (const b of ui.buttons) drawButton(T, b);
 }
 
@@ -1945,7 +1997,7 @@ const RULES = [
     'The tray at the bottom holds exactly the letters for the words on the board, no more and no less.',
     'Drag letters from the tray into the boxes. The right letter locks in for good and glows red hot, then cools down.',
     'A wrong letter drops straight back into the tray. That counts as a miss.',
-    'Fill every letter of a word to solve it. The word fades away and the lights go wild.',
+    'Fill every letter of a word to solve it. Its boxes spin like slot reels and land on smileys.',
     'Each solved word gives you a free letter: one right letter is placed for you in another word. If that finishes a word too, you get another one.',
     'Every right letter you place earns 1 chip. Your chips are kept: they carry from board to board and from game to game, and are still there when you come back.',
     'Clear the whole board and a new one is dealt. Your score keeps adding up. Words do not come back until the list has been used up.',
@@ -2003,6 +2055,7 @@ const RULES = [
     'Switching effects off makes the game lighter on your computer. The game plays the same either way.',
     'Marquee light show, lens flare, lens dust, held letter light and red-hot glow are lights. Off, they stay dark.',
     'Coin-drop settle off: letters snap straight in. Flying chips off: CHIPS updates without chips flying.',
+    'Slot-machine reels off: a solved word shows its smileys at once, without spinning.',
     '3D look off: the game is shown flat. This saves the most.' ] },
   { title: 'LOANS', lines: [
     'Turn LOAN on at the bottom of the setup screen. A LOAN button then appears on the bottom row during play.',
