@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Word Gamble</title>
+<title>Word Game</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
 canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
@@ -61,7 +61,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Stopwatch green VFD board clock under the score strip; starts at the first letter picked up; Watch button shows/hides it;
                board and game times saved (store.boardTimes, store.timePlayed) and shown in PERF and on Game Over
      #Reset    setup screen: Reset all asks first, then erases every saved value (progress, words, chips, loans, stopwatch, effects)
-     #Effects  EFFECTS panel (setup, and PERF during play): 14 effects switched on/off, saved in the browser
+     #Effects  EFFECTS panel (setup, and PERF during play): 15 effects switched on/off, saved in the browser
      #Loan     loans: LOAN switch at setup, LOAN button + panel in play, borrow as often as wanted, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
                lost bet word = 1 miss + 2 chips per wrong/empty box + BET_LOSS (5); won = BET_WIN (5) + 1 per letter
@@ -137,7 +137,7 @@ const CHIPS = { x: 870, y: 978, w: 200, h: 58 };   // 70 px left of where it was
 const HUNT_ICON = { x: 0, y: 1007, r: 15 };   // #Hunt: crosshair in the bottom row while Hunt is on (layoutPlay centres it in the gap after CHIPS)
 // #Effects: each one can be switched off in the EFFECTS panel to lighten the load on the computer
 const FX_LIST = [['show', 'Marquee light show'], ['flare', 'Lens flare'], ['dirt', 'Lens dust'], ['held', 'Held letter light'],
-  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['frowns', 'Frowny reels'], ['hover', 'Hover reels'], ['showgirl', 'Showgirl pop-up'], ['huntress', 'Huntress pop-up'], ['jumble', 'Jumble flight'], ['threeD', '3D look']];
+  ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['frowns', 'Frowny reels'], ['hover', 'Hover reels'], ['showgirl', 'Showgirl pop-up'], ['huntress', 'Huntress pop-up'], ['skulls', 'Skulls'], ['jumble', 'Jumble flight'], ['threeD', '3D look']];
 let fxOpen = false;                  // #Effects panel open over the setup screen
 let resetOpen = false;               // #Reset: the 'Reset everything?' panel is open over the setup screen
 let glLost = false;                  // the 3D view failed or stopped: the 3D look cannot be switched back on
@@ -1374,6 +1374,7 @@ function onDown(e) {
   drag = { id: t.id, offx: p.x - r.x, offy: p.y - r.y, x: r.x, y: r.y, s: r.w, target: null,
     grow: 0, at: performance.now() };
   t.where = { type: 'drag' };
+  ledDirty();                            // #Pointer LED jumps under the picked-up letter: repaint its old spot
   drag.target = dropTarget(); drag.targetAt = performance.now();
   if (drag.target) markDirty(cellGlowRect(drag.target));
   e.target.setPointerCapture(e.pointerId);
@@ -1383,9 +1384,8 @@ function onDown(e) {
 function onMove(e) {
   const p = toLogical(e);
   if (game.screen === 'play' && store.pointerLed) {     // #Pointer LED follows the pointer
-    if (ledShown()) markDirty(ledRect());
     lastPtr.x = p.x; lastPtr.y = p.y; lastPtr.ok = !!p.ok;
-    if (ledShown()) markDirty(ledRect());
+    ledDirty();
   }
   if (drag) {
     markDirty({ x: drag.x, y: drag.y, w: drag.s, h: drag.s });
@@ -1471,7 +1471,7 @@ function onUp(e) {
   checkRestrictors();
   if (!game.over && !game.perfOpen) layoutPlay();   // BUY LETTER availability
   markDirty(BOTTOM_ROW);                             // hits/misses, status, chips, buttons
-  if (ledShown()) markDirty(ledRect());              // #Pointer LED numbers
+  ledDirty();                                        // #Pointer LED: numbers changed, and it moved from under the letter to under the pointer
   if (game.boxes.filter(bx => bx.done).length !== doneBefore) markAll();   // a word was solved: other words can open (Order lock), free letters move
 }
 // #Input #Bet | uses: toLogical, hitButton, eatClick, game.betPhase, betLight, toggleBet, ensureAudio, sfx | used by: click
@@ -2189,8 +2189,10 @@ function huntPossibleCount() { const s = new Set(game.hunt.prior); for (const w 
 // A new skull burns for FIRE_MS (flames and smoke), cooling white-hot -> yellow-hot -> bright pink; it is a light in the
 // 3D view that winds down over LIGHT_MS. The marks clear with each new board.
 const SKULL = { SIZE: 34, GAP: 8, FIRE_MS: 10000, LIGHT_MS: 30000, PER_SIDE: 7, PER_COL: 10, FLAME: 60, SMOKE: 16, SPARK: 16 };   // PER_SIDE: pink a side (clear of the counters); PER_COL: white a side; SPARK: counter sparks per second
-// Top-left counters (all games): pink skull = total hunts, white skull = total words solved. No glow at rest; a new one sets it on fire.
-const SKULL_COUNTERS = { hunt: { x: 112, y: 147 }, word: { x: 292, y: 147 }, area: { x: 84, y: 108, w: 380, h: 80 } };
+// Counters (all games): pink skull top left = total hunts, white skull top right = total words solved. No glow at rest; a new one sets it on fire.
+// hunt = top left (number to its right); word = top right, mirrored (number to its left). area = each one's redraw area.
+const SKULL_COUNTERS = { hunt: { x: 112, y: 147, side: 1, area: { x: 84, y: 108, w: 260, h: 80 } },
+                         word: { x: W - 112, y: 147, side: -1, area: { x: W - 344, y: 108, w: 260, h: 80 } } };
 const SKULL_ROW = { x: 80, y: 84, w: 1760, h: 92 };   // the band the skulls (and their flames) live in, for redraws
 // Solved-word skulls (white): columns just outside the board, left then right, climbing up from the bottom of the board.
 const WORD_SKULL_COLS = [{ x: 40, y: 120, w: 80, h: 540 }, { x: 1800, y: 120, w: 80, h: 540 }];   // their redraw areas
@@ -2202,13 +2204,13 @@ function addSkull(why, kind = 'hunt') {
   if (list.length >= max) {             // the row is full: no new mark, but the counter still counts and burns
     console.log(`[WordGame] ${kind === 'word' ? 'White' : 'Pink'} skull (${why}): this board's row is full (${list.length})`);
     if (!game.counterFire) game.counterFire = {};
-    game.counterFire[kind] = { at: performance.now(), fireAt: null }; markDirty(SKULL_COUNTERS.area); return;
+    game.counterFire[kind] = { at: performance.now(), fireAt: null }; markDirty(SKULL_COUNTERS[kind].area); return;
   }
   list.push({ at: performance.now(), fireAt: null });
   if (kind === 'word') WORD_SKULL_COLS.forEach(markDirty); else markDirty(SKULL_ROW);
   if (!game.counterFire) game.counterFire = {};
   game.counterFire[kind] = { at: performance.now(), fireAt: null };   // its counter catches fire (and adds one)
-  markDirty(SKULL_COUNTERS.area);
+  markDirty(SKULL_COUNTERS[kind].area);
   console.log(`[WordGame] ${kind === 'word' ? 'White' : 'Pink'} skull ${list.length} on board ${game.board} (${why})`);
 }
 // #Hunt | uses: SKULL, BOX_AREA, W | used by: skullEntries
@@ -2241,7 +2243,7 @@ function skullLight(sk, now) { return Math.pow(Math.max(0, 1 - (now - sk.at) / S
 // The 8 newest lit skulls (either kind) as shader lights: x, y (0..1), strength, heat (+2 = a white skull).
 function skullLights(now) {
   const out = new Float32Array(32);
-  if (game.screen !== 'play') return out;
+  if (game.screen !== 'play' || !fx.skulls) return out;   // #Effects: Skulls off
   const lit = skullEntries().filter(e => skullLight(e.sk, now) > 0).sort((a, b) => b.sk.at - a.sk.at).slice(0, 8);
   lit.forEach((e, n) => out.set([e.p.x / W, e.p.y / H, skullLight(e.sk, now), skullHeat(e.sk, now) + (e.white ? 2 : 0)], n * 4));
   return out;
@@ -2250,16 +2252,16 @@ function skullLights(now) {
 // The board's kill marks, then the two top-left counters.
 // A small skull: round crown, jaw with teeth, dark eye sockets and nose; colour from white-hot through yellow to pink.
 function drawSkulls(T) {
-  if (game.screen !== 'play') return;
+  if (game.screen !== 'play' || !fx.skulls) return;   // #Effects: Skulls off (they still count)
   const now = performance.now(), S = SKULL.SIZE;
   for (const { sk, p, white, counter } of skullEntries()) if (!counter) drawSkullAt(T, p.x, p.y, S, skullHeat(sk, now), skullLight(sk, now), white, 0.3);   // 0.3 = resting glow
   const n = { hunt: (store.huntFinds || 0), word: store.words };                          // #Hunt counters: all games, plus this one until it is saved
   if (game.perf && !game.perf.committed) { n.hunt += game.hunt ? game.hunt.finds || 0 : 0; n.word += game.spelled; }
   for (const kind of ['hunt', 'word']) {
     const c = SKULL_COUNTERS[kind], f = game.counterFire && game.counterFire[kind];
-    if (!inView(c.x - S, c.y - S, 180, 2 * S)) continue;
+    if (!inView(c.area.x, c.area.y, c.area.w, c.area.h)) continue;
     drawSkullAt(T, c.x, c.y, S, f ? skullHeat(f, now) : 0, f ? skullLight(f, now) : 0, kind === 'word', 0);   // no glow at rest
-    textAll(T, String(n[kind]), c.x + S * 0.75, c.y + 2, font(28, true), PAL.cream, null, 'left', 1);
+    textAll(T, String(n[kind]), c.x + c.side * S * 0.75, c.y + 2, font(28, true), PAL.cream, null, c.side > 0 ? 'left' : 'right', 1);   // number on the inside
   }
 }
 // #Hunt #Draw | uses: SKULL, gray, mrStyle | used by: drawSkulls
@@ -2289,6 +2291,7 @@ function drawSkullAt(T, x, y, S, h, L, white, rest) {
 // #Hunt #Core | uses: skullEntries, skullHeat, skullLight, fireParts, WORD_SKULL_COLS, HALF_CHIP.CAP, SKULL, SKULL_ROW, markDirty, needPresent | used by: frame
 // Burning skulls throw flames and smoke (the same fire as the half chip); redraws their row while any is still hot or lit.
 function stepSkulls(now) {
+  if (!fx.skulls) return;                // #Effects: Skulls off: no fire, no light
   const all = skullEntries(); if (!all.length) return;
   let busyTop = false, busySide = false, busyCount = false;
   all.forEach(({ sk, p, white, counter }) => {
@@ -2309,7 +2312,7 @@ function stepSkulls(now) {
       fireParts.push({ kind: 'spark', x: p.x + (Math.random() - 0.5) * S * 0.7, y: p.y + (Math.random() - 0.3) * S * 0.5, vx: (Math.random() - 0.5) * 70,
         vy: -(Math.random() * 60), born: now, life: 250 + Math.random() * 1300, r0: 1.3 + Math.random() * 1.6, seed: Math.random() * 6.28 });
   });
-  if (busyCount) markDirty(SKULL_COUNTERS.area);
+  if (busyCount) { markDirty(SKULL_COUNTERS.hunt.area); markDirty(SKULL_COUNTERS.word.area); }
   if (busyTop) markDirty(SKULL_ROW);
   if (busySide) WORD_SKULL_COLS.forEach(markDirty);
   if (busyTop || busySide || busyCount) needPresent = true;
@@ -2668,12 +2671,20 @@ function ledRect() {
   const y = drag ? drag.y + drag.s + 8 : lastPtr.y + P.OFFY;
   return { x: Math.round(lastPtr.x - w / 2), y: Math.round(y), w, h };
 }
-// #Pointer | uses: store.pointerLed, game, lastPtr | used by: drawPointerLed, onMove
+let ledLast = null;                   // #Pointer: where the plate was last drawn
+// #Pointer | uses: ledLast, ledShown, ledRect, markDirty | used by: onMove, onDown, onUp, toggleLed
+// Redraws where the plate was last drawn and where it is now. The plate jumps when a letter is picked up or let go
+// (under the letter / under the pointer), so its old spot must always be repainted or a copy is left behind.
+function ledDirty() {
+  if (ledLast) markDirty({ x: ledLast.x - 2, y: ledLast.y - 2, w: ledLast.w + 4, h: ledLast.h + 4 });
+  if (ledShown()) { const r = ledRect(); markDirty({ x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 4 }); } else ledLast = null;
+}
+// #Pointer | uses: store.pointerLed, game, lastPtr | used by: drawPointerLed, onMove, ledDirty
 function ledShown() { return store.pointerLed && game.screen === 'play' && !game.over && !game.perfOpen && lastPtr.ok && !!game.perf; }
 // #Pointer #Draw | uses: ledShown, ledRect, POINTER_LED, drawSeg7, seg7Width, game.perf, inView, rrPath, gray, mrStyle | used by: drawScene
 function drawPointerLed(T) {
   if (!ledShown()) return;
-  const r = ledRect(), P = POINTER_LED; if (!inView(r.x, r.y, r.w, r.h)) return;
+  const r = ledRect(), P = POINTER_LED; ledLast = r; if (!inView(r.x, r.y, r.w, r.h)) return;
   const pad3 = n => String(Math.min(999, n)).padStart(3, ' ');
   for (const [k, st] of [['col', '#140304'], ['hgt', gray(0.88)], ['mr', mrStyle(0, 0.4)]]) {   // a small dark glass plate with a thin red rim
     const c = T[k]; rrPath(c, r.x, r.y, r.w, r.h, 6); c.fillStyle = st; c.fill();
@@ -2692,7 +2703,7 @@ function drawLedIcon(T, b) {
 }
 // #Pointer | uses: store.pointerLed, saveStore, ledRect, markDirty, layoutSetup, layoutPlay, markAll | used by: LED icon buttons
 function toggleLed() {
-  store.pointerLed = !store.pointerLed; saveStore();
+  store.pointerLed = !store.pointerLed; saveStore(); ledDirty();
   console.log(`[WordGame] Pointer LED switched ${store.pointerLed ? 'on' : 'off'}`);
   if (game.screen === 'play') layoutPlay(); else layoutSetup();
   markAll();
@@ -2740,9 +2751,9 @@ function setFx(key, on) {
 function fxButtons(close) {
   const B = [], relayout = () => (game.screen === 'setup' ? layoutSetup() : layoutPlay());
   FX_LIST.forEach(([k], i) => {
-    const y = 276 + i * 39, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
-    B.push({ x: 1080, y, w: 110, h: 35, label: 'On', sel: fx[k] && !stuck, dis: stuck, act: () => { setFx(k, true); relayout(); } });
-    B.push({ x: 1200, y, w: 110, h: 35, label: 'Off', sel: !fx[k] || stuck, dis: stuck, act: () => { setFx(k, false); relayout(); } });
+    const y = 276 + i * 36, stuck = k === 'threeD' && (glLost || !gl);   // no 3D on this browser: the switch stays off
+    B.push({ x: 1080, y, w: 110, h: 32, label: 'On', sel: fx[k] && !stuck, dis: stuck, act: () => { setFx(k, true); relayout(); } });
+    B.push({ x: 1200, y, w: 110, h: 32, label: 'Off', sel: !fx[k] || stuck, dis: stuck, act: () => { setFx(k, false); relayout(); } });
   });
   B.push({ x: 810, y: 822, w: 300, h: 66, label: 'Close', sel: true, act: close });
   return B;
@@ -2753,7 +2764,7 @@ function drawFx(T) {
   drawFrame(T, 520, 165, 880, 745);
   textAll(T, 'EFFECTS', W / 2, 218, font(40, true), PAL.brassText, null, 'center', 5);
   textAll(T, 'Switch effects off to make the game lighter on your computer.', W / 2, 260, font(20), PAL.soft, null);
-  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 276 + i * 39 + 18, font(24, true), PAL.brassText, null, 'left', 2));
+  FX_LIST.forEach(([, name], i) => textAll(T, name.toUpperCase(), 580, 276 + i * 36 + 17, font(22, true), PAL.brassText, null, 'left', 2));
   for (const b of ui.buttons) drawButton(T, b);
 }
 
@@ -3022,8 +3033,7 @@ const RULES = [
     'Each word can be hunted once a game. Every 2 hunted words in a game earn 1 chip, paid when your next game starts. One left over is not paid.',
     'Real words come from the dictionary built into the game, plus the word list you are playing. Bet words cannot be hunted.',
     'PERF shows the words you have hunted. Game Over shows how many could have been hunted, and the WORDS page marks hunted words in amber.',
-    'Every hunt on a board puts a small skull beside the stopwatch, one side then the other. It burns, cools to pink, and the marks clear with each new board.',
-    'Every word you solve puts a burning white skull at the side of the board, left then right, climbing up. They clear with each new board too.' ] },
+    'Each word that counts also sends a burning half chip into CHIPS. It is paid when your next game starts. Every hunt also gets a pink skull (see MARKS AND READOUTS).' ] },
   { title: 'ON THE SCREEN', lines: [
     'Top: your score, the level, the board number and, with the Timer on, the time left.',
     'Bottom left: your hits and misses for all the games you have played.',
@@ -3034,15 +3044,25 @@ const RULES = [
     'When a game ends, the panel says why, with your score. Play Again starts a new game with the same settings. Menu goes back to the setup screen.',
     'Solve a word and a showgirl pops up over the tray to clap. Solve another and she starts again.',
     'If your browser cannot show the 3D look, the game is shown flat with a note at the top. Everything still plays the same.' ] },
+  { title: 'MARKS AND READOUTS', lines: [
+    'Two counters: the pink skull top left counts every hunt you have made, repeats included. The white skull top right counts every word you have solved. Both carry from game to game.',
+    'When a counter goes up, its skull catches fire for 10 seconds, drops sparks, then cools back to its colour.',
+    'Every hunt on a board puts a small pink skull beside the stopwatch, one side then the other.',
+    'Every word you solve puts a white skull beside the board, left then right, climbing up from the bottom.',
+    'A new skull burns for 10 seconds, cooling from white-hot to its colour, and glows while it cools. The skulls by the stopwatch and the board clear with each new board.',
+    'Under the mouse pointer: red LED numbers. Left is your good drops this game, right is your bad drops. The red 88 button on the setup screen, and in the bottom row during play, switches them on or off.',
+    'The mouse pointer is a small dot. Its middle is the exact spot that picks up and drops letters.',
+    'Skulls can be switched off in Effects. Hunts and solved words still count.' ] },
   { title: 'EFFECTS', lines: [
     'EFFECTS on the setup screen, or in the PERF panel during play, switches each effect on or off. Your choices are remembered.',
     'Switching effects off makes the game lighter on your computer. The game plays the same either way.',
     'Marquee light show, lens flare, lens dust, held letter light and red-hot glow are lights. Off, they stay dark.',
-    'Coin-drop settle off: letters snap straight in. Flying chips off: CHIPS updates without chips flying.',
+    'Coin-drop settle off: letters snap straight in. Flying chips off: CHIPS updates without chips flying (the burning half chip too).',
     'Slot-machine reels off: a solved word shows its smileys at once, without spinning.',
     'Frowny reels off: the frown appears at once, without spinning.',
     'Hover reels off: boxes do not spin under a held letter.',
     'Showgirl or Huntress pop-up off: she does not appear. Jumble flight off: the letters swap spots at once.',
+    'Skulls off: no skulls by the stopwatch, beside the board or in the counters. Hunts and solved words still count.',
     '3D look off: the game is shown flat. This saves the most.' ] },
   { title: 'LOANS', lines: [
     'Turn LOAN on at the bottom of the setup screen. A LOAN button then appears on the bottom row during play.',
