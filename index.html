@@ -43,6 +43,10 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
                patches sent, memory, live effects, saved data); fire redraws in 96 px squares; mergeRects keeps far-off areas apart;
                uploadRect sends through reused sheets (SEND) instead of new memory each frame
                flushGame at game over and back-to-menu: lets go of the sheets, the videos not playing (startShowgirl loads them again) and the game's word lists
+     #HuntTest test board for the Hunt code: tiny crosshair at the end of the setup screen's HUNT row starts a game whose first board is
+               CAN PAT FIT FAT BIG HOT with the first two letters locked in and a tray of the right last letters + P D R X W Z (HUNT_TEST);
+               Hunt forced on, Betting off; every drop goes through the normal onUp / huntWordFor / huntFound; saves nothing (commitPerf skips it, chips put back);
+               no win: a right letter is logged and goes back, Free letter and Buy letter stand down, only End Game ends it (endGame)
      #Rules    the rules readme shown from the setup screen (RULES button)
      #Sound    sound effects made in code (no files); starts on first click
      #Chips    flying 3D poker chips (show only, never changes the count)
@@ -59,7 +63,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
                the same window plays the huntress clip for a hunted word (POP_CLIPS, popVideo)
      #Hunt     mode (GAME panel, crosshair beside HUNT and in the play screen's bottom row while on): a wrong letter that fills a box's last empty spot and spells a different
                real word (built-in 19,177-word HUNT_DICT + the list in play) = hunted, not a miss; huntress pops up; once per word
-               per game; 2 hunted = 1 chip paid at the next game's start (store.huntPending); possible words worked out per deal
+               per game; 2 hunted = 1 chip paid at the next game's start (store.huntPending); possible words worked out per deal; each hunt try flashes in the top strip for 3 s (huntFlash / huntFlashFor)
                for the console and Game Over only, never shown during play; PERF, WORDS (amber), Game Over, all-time store
                a counted hunt sends a burning half chip (HALF_CHIP block: flames + smoke particles, fireParts) into CHIPS
      #Stopwatch green VFD board clock under the score strip; starts at the first letter picked up; Watch button shows/hides it;
@@ -892,11 +896,40 @@ function drawMarquee(T) {
       s += `   ·   Time ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     }
   }
-  textAll(T, s.toUpperCase(), W / 2, MARQUEE.y + MARQUEE.h / 2 + 2, font(34, true), PAL.brassText, null, 'center', 4);
+  let colr = PAL.brassText;
+  const hm = game.screen === 'play' && game.strip;   // a status / hunt / solved-word message takes the strip for STRIP_MS, then the strip comes back
+  if (hm) { s = hm.text; colr = hm.kind === 'good' ? PAL.good : hm.kind === 'bad' ? PAL.bad : PAL.amber; }
+  textAll(T, s.toUpperCase(), W / 2, MARQUEE.y + MARQUEE.h / 2 + 2, font(34, true), colr, null, 'center', 4);
+}
+// #Core #Draw | uses: game (strip, stripQ, betMsg), STRIP_MS, STRIP_MAX, markDirty, MARQUEE | used by: say, huntFlash, checkBox, startGame
+// Top-strip messages: each shows STRIP_MS in the marquee, then the next one waiting, then the regular strip comes back.
+// kind: 'info' amber (status), 'good' green, 'bad' red. At most STRIP_MAX wait; past that the oldest waiting one is dropped.
+const STRIP_MS = 5000, STRIP_MAX = 5;
+function stripSay(text, kind = 'info') {
+  if (!text || game.screen !== 'play') return;
+  const q = game.stripQ || (game.stripQ = []);
+  if (!game.strip) { game.strip = { text, kind, at: performance.now() }; markDirty(MARQUEE); }
+  else { q.push({ text, kind }); if (q.length > STRIP_MAX) q.shift(); }
+}
+// A status message: the bottom window keeps it (game.betMsg) and it flashes in the top strip.
+function say(text, kind) { game.betMsg = text; stripSay(text, kind); }
+// #Hunt | uses: stripSay | used by: onUp (Hunt on), the #HuntTest right-letter branch. huntFlashFor picks the words; null = nothing to show.
+function huntFlash(text, kind) { stripSay(text, kind); }
+function huntFlashFor(c0, c, box, ch, huntW) {
+  if (!c0) return null;                                                   // not on a word
+  if (!c) return [`Word ${c0.b + 1} is closed (Order lock)`, 'bad'];
+  if (box.cells[c.i] != null || box.done) return null;
+  const made = (box.word.slice(0, c.i) + ch + box.word.slice(c.i + 1)).toUpperCase();
+  if (huntW) return game.hunt.found.includes(huntW) ? [`${made} already hunted this game`, 'bad'] : [`Hunted: ${made}`, 'good'];
+  if (box.bet) return ["Bet words can't be hunted", 'bad'];
+  if (box.cells.some((id, k) => k !== c.i && id == null)) return null;   // other spots still empty: an ordinary miss, not a hunt try
+  if (made === box.word.toUpperCase()) return null;                        // the right letter
+  return [`${made} is not a word`, 'bad'];
 }
 // #Draw | uses: bevelRect, brass, textAll, font, PAL | used by: drawSetup, drawScene, drawOver, drawPerf
 // Deco buttons: black lacquer with a brass rim and brass lettering; selected = solid brass, black lettering.
-function drawButton(T, b) { drawButtonBody(T, b); if (b.icon === 'led') drawLedIcon(T, b); else if (b.icon === 'book') drawBookIcon(T, b); }   // #Pointer: icon buttons
+function drawButton(T, b) { if (b.icon === 'test') { drawCrosshair(T, b.x + b.w / 2, b.y + b.h / 2, 12); return; }   // #HuntTest: just the crosshair, no button
+  drawButtonBody(T, b); if (b.icon === 'led') drawLedIcon(T, b); else if (b.icon === 'book') drawBookIcon(T, b); }   // #Pointer: icon buttons
 function drawButtonBody(T, b) {
   const lbl = b.label.toUpperCase(), cx = b.x + b.w / 2, cy = b.y + b.h / 2 + 2;
   const fs = Math.min(28, b.h * 0.42);
@@ -1288,6 +1321,7 @@ function layoutSetup() {
   onOff('freeLetter', Y(6), 620, 200);
   onOff('betting', Y(7), 620, 200);
   onOff('hunt', Y(8), 620, 200);          // #Hunt mode
+  B.push({ x: 1060, y: Y(8) + 5, w: 36, h: 36, label: '', icon: 'test', act: startHuntTest });   // #HuntTest: the tiny crosshair at the end of the HUNT row
   // restrictors: each its own control; stepping below the lowest value turns it Off
   const step = (key, lo, hi, d, y, fmt) => { B.push({ x: 1545, y, w: 60, h: RH, label: '\u2212',
       act: () => { const v = settings[key]; settings[key] = v === 0 ? 0 : (v - d < lo ? 0 : v - d); layoutSetup(); markAll(); } });
@@ -1343,7 +1377,7 @@ function layoutPlay() {
   R.push({ w: 56, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
   R.push({ w: 100, label: 'Watch', sel: store.watchShown, act: toggleWatch });   // #Stopwatch: show / hide (the clock keeps running)
   R.push({ w: 100, label: 'PERF', act: openPerf });
-  if (!settings.timed) R.push({ w: 145, label: 'End Game', act: () => endGame('button') });
+  if (!settings.timed || game.test) R.push({ w: 145, label: 'End Game', act: () => endGame('button') });   // #HuntTest: always a way out of a test game
   let x = 1840;
   for (let k = R.length - 1; k >= 0; k--) { x -= R[k].w; B.push(Object.assign({ x, y: BOTTOM_BAR.y, h: BOTTOM_BAR.h }, R[k])); x -= 10; }
   if (x + 10 < CHIPS.x + CHIPS.w + 10) console.error('[WordGame] Bottom row too wide: buttons start at x', x + 10, 'but CHIPS ends at', CHIPS.x + CHIPS.w);
@@ -1562,6 +1596,12 @@ function onUp(e) {
     t.where = { type: 'cell', b: c.b, i: c.i };
     if (box.firstAt == null) box.firstAt = gameNow();
     sfx('place');
+  } else if (game.test && c && box.cells[c.i] == null && box.word[c.i] === t.ch) {   // #HuntTest: no win on the test board, the word stays open
+    console.log(`[WordGame] HUNT TEST: right letter "${t.ch.toUpperCase()}" would solve ${box.word.toUpperCase()} (test board: not locked in, the word stays open)`);
+    huntFlash(`Test board: ${t.ch.toUpperCase()} is right, ${box.word.toUpperCase()} stays open`, 'info');
+    if (fx.settle) startSettle(t, 'reject', c);
+    sfx('click');
+    t.where = { type: 'tray' };
   } else if (c && box.cells[c.i] == null && box.word[c.i] === t.ch) {
     box.cells[c.i] = t.id;
     t.where = { type: 'cell', b: c.b, i: c.i };
@@ -1572,21 +1612,25 @@ function onUp(e) {
     pf.hits++; pf.streak++; pf.streakBest = Math.max(pf.streakBest, pf.streak);
     sfx('ding', { step: pf.streak - 1, delay: FALL_MS / 1000 });
     if (box.firstAt == null) box.firstAt = gameNow();   // a word's time runs from its first locked letter
-    game.chips++; saveChips();                          // #Bet: every right letter earns a chip (every game), saved at once
+    game.chips++; saveChips(); box.chipsIn = (box.chipsIn || 0) + 1;   // #Bet: every right letter earns a chip (every game), saved at once; counted per word for its solved message
     { const cc = lay.cells[c.b][c.i]; spawnChips('in', 1, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: one flies to CHIPS
     if (settings.jumble && !isHintBox(c.b, c.i)) startJumble('right letter');   // #Jumble restrictor (not the hint box)
   } else {
     const huntW = (c && box.cells[c.i] == null) ? huntWordFor(box, c.i, t.ch) : null;   // #Hunt: a different real word, not a miss
     if (settings.hunt) console.log(`[WordGame] Hunt check: "${t.ch.toUpperCase()}" dropped -> ${huntWhy(c0, c, box, t.ch, huntW)}`);   // provenance: why it did or did not count
+    if (settings.hunt) { const f = huntFlashFor(c0, c, box, t.ch, huntW); if (f) huntFlash(f[0], f[1]); }   // #Hunt: and on screen, in the top strip
     if (huntW) huntFound(huntW, t, c);
     else if (c && box.cells[c.i] == null) {           // wrong letter on an empty cell = miss
       game.perf.misses++; game.perf.streak = 0; sfx('thunk', { delay: FALL_MS / 1000 });
+      if (!settings.suicide) stripSay(`Miss: ${t.ch.toUpperCase()} doesn't go there`, 'bad');   // top strip (Suicide says its own miss)
+      if (settings.missLimit) { const left = settings.missLimit - game.perf.misses;   // the game ends past the limit
+        if (left === 0) stripSay('Last chance: the next miss ends the game', 'bad'); else if (left > 0 && left <= 2) stripSay(`${left} ${left === 1 ? 'miss' : 'misses'} left`, 'bad'); }
       if (fx.settle) startSettle(t, 'reject', c);     // #Settle (#Effects switch): rattles in the slot, then flies back to the tray
       box.frownAt[c.i] = performance.now() + (fx.settle ? SETTLE_MS : 0);   // #Reels: then this box spins and lands on a frown
       box.frownTick[c.i] = null; box.frownStop[c.i] = false;
       if (settings.suicide) {                         // Suicide restrictor: every miss costs a chip
         game.chips -= SUICIDE_COST; saveChips(); spawnChips('drop', SUICIDE_COST, 0, 0, true);   // frowny chip
-        game.betMsg = `Miss: \u2212${SUICIDE_COST} chip (Suicide)`;
+        say(`Miss: \u2212${SUICIDE_COST} chip (Suicide)`);
       }
     }
     t.where = { type: 'tray' };
@@ -1626,17 +1670,19 @@ function dealBoard() {
   const n = Math.min(settings.boxes, list.length);
   let pool = list.filter(w => !game.used.has(w));
   if (pool.length < n) { game.used.clear(); pool = list.slice(); }
-  const chosen = shuffle(pool).slice(0, n);
+  const chosen = huntTestNext ? HUNT_TEST.words.slice() : shuffle(pool).slice(0, n);   // #HuntTest: the fixed test words
   chosen.forEach(w => game.used.add(w));
   game.boxes = chosen.map(w => ({ word: w, cells: Array(w.length).fill(null), done: false, reelAt: 0, reelSettled: false, reelTick: [], reelStop: [], frownAt: [], frownTick: [], frownStop: [], coast: [], ask: [],
     hintIdx: Math.floor(Math.random() * w.length), hintAt: null, firstAt: null, bet: false }));
   game.tiles = shuffle(chosen.join('').split('')).map((ch, k) => ({ id: k, ch, home: k, where: { type: 'tray' } }));
+  if (huntTestNext) { huntTestNext = false; buildHuntTest(); }   // #HuntTest: first letters locked in, test tray
   game.board++;
   game.skulls = []; game.wordSkulls = [];   // #Hunt: kill marks (hunted words, solved words) clear with every new board
   if (game.watch) { game.watch.boardStart = null; game.watch.boardEnd = null; markDirty(WATCH); }   // #Stopwatch: new board waits at 00:00.0
   game.boardAt = game.perf ? gameNow() : 0; game.trayBlankShown = false;   // Fading tray counts from here
   layoutBoard();
-  console.log(`[WordGame] Board ${game.board}: ${n} words, ${game.tiles.length} letters`);
+  console.log(`[WordGame] Board ${game.board}: ${game.boxes.length} words, ${game.tiles.length} letters`);
+  if (game.board > 1) stripSay(`Board ${game.board}: ${game.boxes.length} words`);   // top strip (board 1 has the game's opening message)   // the words actually dealt (the test board has 6)
   if (settings.hunt) {                   // #Hunt: every word each box could be hunted as (console only, never shown during play)
     const t0 = performance.now();
     game.boxes.forEach(bx => { bx.huntList = huntPossibleList(bx); });
@@ -1649,7 +1695,7 @@ function startGame() {
   stopShowgirl();
   if (wordPool().length === 0) return;
   Object.assign(game, { screen: 'play', score: 0, board: 0, spelled: 0, over: null, used: new Set(), shownSec: settings.time,
-    perf: newPerf(), perfOpen: false, chips: store.chips || 0, betMsg: '', betPhase: settings.betting,
+    test: null, strip: null, stripQ: [], perf: newPerf(), perfOpen: false, chips: store.chips || 0, betMsg: '', betPhase: settings.betting,
     boxes: [], skulls: [], wordSkulls: [], counterFire: {}, hunt: { found: [], prior: new Set(), finds: 0 } });   // #Hunt: words hunted this game, possible words of boards already played   // chips come from the saved bank; #Bet: one-time opening phase
   flyChips.length = 0; fireParts.length = 0;   // #Hunt: no fire left over
   game.betMsg = `Chips carried over: ${game.chips}`;   // provenance: what this game started with, on screen
@@ -1667,6 +1713,8 @@ function startGame() {
     game.betMsg += `   \u00b7   Interest: +${add} owed`;
     console.log(`[WordGame] Loan interest: +${add}; now owed ${store.owed}`);
   }
+  stripSay(game.betMsg);   // the opening message flashes up top too
+  if (game.betPhase) stripSay('Betting: click a light to bet, then BETTING to reveal');
   console.log(`[WordGame] Game start: chips ${game.chips} taken from the saved bank (store.chips = ${store.chips}, browser saving ${storeOK ? 'working' : 'NOT working'})`);
   game.endAt = settings.timed ? performance.now() + settings.time * 1000 : 0;
   drag = null;
@@ -1680,7 +1728,9 @@ function checkBox(b) {
   if (bx.done || bx.bet || bx.cells.some(id => id == null)) return;   // bet words are decided by Settle
   if (bx.cells.map(id => game.tiles[id].ch).join('') !== bx.word) return;
   bx.done = true; bx.reelAt = performance.now(); markDirty(MARQUEE);   // #Reels start; score shows at once
-  game.score += bx.word.length * 10 * MULT[lengthLevel(bx.word.length)];   // #Lengths: each word by its own length
+  const pts = bx.word.length * 10 * MULT[lengthLevel(bx.word.length)], ch = bx.chipsIn || 0;
+  game.score += pts;   // #Lengths: each word by its own length
+  stripSay(`Word "${bx.word.toUpperCase()}" solved: +${pts} points, +${ch} ${ch === 1 ? 'chip' : 'chips'}`, 'good');   // top strip
   game.spelled++;
   startShow('word');
   startShowgirl();                        // #Showgirl: pops up over the tray and claps (restarts if already up)
@@ -1695,12 +1745,14 @@ function checkBox(b) {
   }
   recordSolve(bx.word, solveMs);          // #WordsPanel: words-solved record, saved at once
   if (game.boxes.every(x => x.done)) watchBoardDone();   // #Stopwatch: last word solved: the board clock stops
+  if (settings.orderLock && openBox() >= 0) stripSay(`Word ${openBox() + 1} is open`);   // top strip: Order lock opens the next word
   if (settings.freeLetter) autoPlace();   // Free letter switched off on the setup screen = nothing placed
 }
 // #Game | uses: game.boxes, game.tiles, openBox, checkBox | used by: checkBox (word solved)
 // Free letter: one random empty cell in another unsolved word gets its correct letter from the tray,
 // locked in and glowing like a player placement. Not a hit, no streak, no word clock. Can chain if it finishes a word.
 function autoPlace() {
+  if (game.test) return;                  // #HuntTest: nothing placed for you on the test board
   const open = openBox(), spots = [];
   game.boxes.forEach((bx, b) => {
     if (bx.done || bx.bet || (open >= 0 && b !== open)) return;   // never into a bet word
@@ -1716,10 +1768,16 @@ function autoPlace() {
   t.where = { type: 'cell', b, i };
   t.glowAt = performance.now();
   console.log(`[WordGame] Free letter: "${t.ch}" placed in word ${b + 1}, cell ${i + 1}`);
+  stripSay(`Free letter: ${t.ch.toUpperCase()} in word ${b + 1}`);   // top strip
   checkBox(b);
 }
 // #Game #Perf | uses: game, drag, commitPerf, layoutOver, markAll | used by: End Game button, frame (timer)
 function endGame(reason) {
+  if (game.test && reason !== 'button') {   // #HuntTest: only End Game ends a test game
+    if (!game.test.held) game.test.held = {};
+    if (!game.test.held[reason]) { game.test.held[reason] = true; console.log(`[WordGame] HUNT TEST: the game would end here (${reason}); test games end only with End Game`); }
+    return;
+  }
   if (drag) { game.tiles[drag.id].where = { type: 'tray' }; drag = null; }
   watchGameDone();                        // #Stopwatch: freeze the display, fold the game time into progress
   commitPerf();
@@ -1750,6 +1808,7 @@ function flushGame(why) {
 // #Game #Setup | uses: game, layoutSetup, markAll | used by: Menu button
 function toMenu() {
   stopShowgirl();
+  if (game.test && game.perf && !game.perf.committed) commitPerf();   // #HuntTest: left from the middle of a test game
   flushGame('back to the menu');   // #Speed
   game.screen = 'setup'; game.over = null; game.boxes = []; game.tiles = []; game.perf = null; game.perfOpen = false;
   flyChips.length = 0; fireParts.length = 0;   // #Hunt: no fire left over
@@ -1761,7 +1820,7 @@ function frame() {
   if (game.screen === 'play' && !game.over) {
     if (settings.timed && !game.perfOpen) {   // clock stands still while PERF is open
       const left = Math.max(0, game.endAt - now), sec = Math.ceil(left / 1000);
-      if (sec !== game.shownSec) { game.shownSec = sec; markDirty(MARQUEE); }
+      if (sec !== game.shownSec) { game.shownSec = sec; markDirty(MARQUEE); if (sec === 30 || sec === 10) stripSay(`${sec} seconds left`, 'bad'); }   // top strip warnings
       if (left <= 0) endGame('time');
     }
     if (!game.trayBlankShown && trayBlank()) { game.trayBlankShown = true; markDirty(TRAY); }   // Fading tray goes blank
@@ -1769,7 +1828,7 @@ function frame() {
       const l = wordClockLeft();
       if (l != null) {
         const sec = Math.max(0, Math.ceil(l / 1000));
-        if (sec !== game.clockSec) { game.clockSec = sec; markDirty(STATUS); }
+        if (sec !== game.clockSec) { game.clockSec = sec; markDirty(STATUS); if (sec === 10) stripSay('Word clock: 10 seconds left', 'bad'); }   // top strip warning
         if (l <= 0) endGame('wordclock');
       }
     }
@@ -1798,7 +1857,8 @@ function frame() {
     if (showT(now) == null) SHOW.kind = null;
     for (const r of bulbStrips()) markDirty(r);
   }
-  if (game.screen === 'play') { stepSettle(now); stepJumble(now); stepShowgirl(now); stepSkulls(now); stepBetLights(); }   // #Bet: pulsing lights
+  if (game.screen === 'play') { stepSettle(now); stepJumble(now); stepShowgirl(now); stepSkulls(now); stepBetLights(); }
+  if (game.strip && now - game.strip.at >= STRIP_MS) { const nx = game.stripQ && game.stripQ.shift(); game.strip = nx ? { text: nx.text, kind: nx.kind, at: now } : null; markDirty(MARQUEE); }   // next message, or the regular strip comes back   // #Bet: pulsing lights
   stepHover(now);                        // #Reels: hover spin (also stops it when leaving play)
   if (game.screen === 'play') stepWatch();   // #Stopwatch: redraw the display each tenth of a second   // #Settle: letters falling in / rattling / flying home
   if (flyChips.length || performance.now() - chipsFlashAt < CHIP_FLASH_MS + 50) stepChips(now);   // #Chips in flight
@@ -2248,6 +2308,7 @@ function startJumble(why) {
   });
   markDirty(TRAY);
   console.log(`[WordGame] Jumble (${why}): ${movers.length} letters to new spots${tries >= 60 ? ' (some had to keep their spot)' : ''}`);
+  stripSay('Jumble!');   // top strip
 }
 // #Jumble | uses: lay.slots | used by: tileRect, drawJumble, stepJumble
 // Where a flying letter is now: eased from where it jumped to its new spot, up and over in an arc, a little bigger at the top,
@@ -2340,6 +2401,35 @@ function huntFound(w, t, c) {
   console.log(`[WordGame] Hunt: "${w}" in word ${c.b + 1} (its word is "${game.boxes[c.b].word}"); ${h.found.length} hunted this game`);
   startShowgirl('huntress');
   { const cc = lay.cells[c.b][c.i]; spawnChips('in', 1, cc.x + cc.s / 2, cc.y + cc.s / 2, false, true); }   // a burning half chip falls into CHIPS
+}
+// --------------------------------------------------------------- #HuntTest (test board for the Hunt code)
+// Each word with its last spot empty; the tray holds the right last letters plus letters that make other real words (and Z, which never does).
+const HUNT_TEST = { words: ['can', 'pat', 'fit', 'fat', 'big', 'hot'], extra: ['p', 'd', 'r', 'x', 'w', 'z'] };
+let huntTestNext = false;
+// #HuntTest | uses: settings, store, game, startGame, HUNT_TEST, huntTestNext | used by: the setup screen's test crosshair
+// A normal game whose first board is the test board. Hunt on, Betting off for this game only; nothing is saved.
+function startHuntTest() {
+  const keep = { hunt: settings.hunt, betting: settings.betting };
+  settings.hunt = true; settings.betting = false; huntTestNext = true;
+  startGame(); huntTestNext = false;   // never left armed for the next real game
+  if (game.screen !== 'play') { Object.assign(settings, keep); return; }
+  game.test = { keep, chips: store.chips };
+  console.log('[WordGame] HUNT TEST board: drop a wrong letter into a last spot. Each drop prints a Hunt check line saying what happened and why. This game saves nothing.');
+}
+// #HuntTest | uses: game.boxes, game.tiles, HUNT_TEST, shuffle | used by: dealBoard
+function buildHuntTest() {
+  const T = [], tray = shuffle([...game.boxes.map(bx => bx.word.slice(-1)), ...HUNT_TEST.extra]);
+  tray.forEach((ch, k) => T.push({ id: k, ch, home: k, where: { type: 'tray' } }));   // tray letters take the first spots
+  game.boxes.forEach((bx, b) => { for (let i = 0; i < bx.word.length - 1; i++) {
+    const id = T.length; T.push({ id, ch: bx.word[i], home: id, where: { type: 'cell', b, i } }); bx.cells[i] = id; } });
+  game.tiles = T;
+}
+// #HuntTest | uses: game.test, settings, store, saveStore | used by: commitPerf, toMenu
+// Ends a test game: puts Hunt and Betting back as they were and the chip bank back to what it was before the test.
+function endHuntTest() {
+  const t = game.test; if (!t) return;
+  Object.assign(settings, t.keep); store.chips = t.chips; saveStore(); game.test = null;
+  console.log(`[WordGame] HUNT TEST over: nothing saved, chips back to ${store.chips}, Hunt ${settings.hunt ? 'on' : 'off'} and Betting ${settings.betting ? 'on' : 'off'} as before`);
 }
 // #Hunt | uses: game.tiles, huntIsWord | used by: dealBoard
 // Every word this box could be hunted as: one spot changed to a letter the board has to spare.
@@ -3061,7 +3151,7 @@ function takeLoan() {
   const fee = loanFee(amt);
   game.chips += amt; store.owed += amt + fee;        // you get amt chips, you owe amt + the handling charge
   saveChips(); spawnChips('in', amt, W / 2, 320);
-  game.betMsg = `Loan: +${amt} chips (charge ${fee})`;
+  say(`Loan: +${amt} chips (charge ${fee})`);
   console.log(`[WordGame] Loan taken: ${amt}, handling charge ${fee}; chips ${game.chips}, owed ${store.owed}`);
   game.loanAmt = loanMax(); game.payAmt = payMax(); layoutPlay(); markAll();
 }
@@ -3071,7 +3161,7 @@ function payLoan() {
   if (amt <= 0) return;
   game.chips -= amt; store.owed -= amt;
   saveChips(); spawnChips('out', amt, W / 2, 320);
-  game.betMsg = store.owed ? `Paid back ${amt} chips` : 'Loan paid off';
+  say(store.owed ? `Paid back ${amt} chips` : 'Loan paid off');
   console.log(`[WordGame] Loan payment: ${amt}; chips ${game.chips}, owed ${store.owed}`);
   game.payAmt = payMax(); layoutPlay(); markAll();
 }
@@ -3133,7 +3223,7 @@ function betLights(now) {
 function toggleBet(b) {
   const bx = game.boxes[b];
   if (!game.betPhase || drag) return;
-  if (bx.cells.some(id => id != null)) { game.betMsg = 'Bets can only change before a word has letters'; markAll(); return; }
+  if (bx.cells.some(id => id != null)) { say('Bets can only change before a word has letters'); markAll(); return; }
   game.perfOpen = true; game.stakeOpen = true; game.stakeBox = b; game.stakeAmt = bx.bet ? bx.stake : 1; game.perf.pauseAt = performance.now();
   layoutPlay(); markAll();
 }
@@ -3145,7 +3235,7 @@ function placeStake() {
   const b = game.stakeBox, bx = game.boxes[b], amt = game.stakeAmt, back = bx.bet ? bx.stake : 0, L = betLight(b);
   game.chips += back - amt; bx.bet = true; bx.stake = amt; saveChips();   // #Hunt: a bet word can't be hunted (huntBoardWords)
   if (amt > back) spawnChips('out', amt - back, L.x, L.y); else if (back > amt) spawnChips('in', back - amt, L.x, L.y);
-  game.betMsg = `Bet ${amt} on word ${b + 1}`;
+  say(`Bet ${amt} on word ${b + 1}`);
   console.log(`[WordGame] ${game.betMsg} (was ${back}); chips now ${game.chips}`);
   closeStake();
 }
@@ -3154,7 +3244,7 @@ function removeStake() {
   const b = game.stakeBox, bx = game.boxes[b], back = bx.stake || 0, L = betLight(b);
   game.chips += back; bx.bet = false; bx.stake = 0; saveChips();
   if (back) spawnChips('in', back, L.x, L.y);
-  game.betMsg = `Bet taken off word ${b + 1} (+${back} back)`;
+  say(`Bet taken off word ${b + 1} (+${back} back)`);
   console.log(`[WordGame] ${game.betMsg}; chips now ${game.chips}`);
   closeStake();
 }
@@ -3221,7 +3311,7 @@ function endBetPhase() {
   game.betPhase = false;
   const pf = game.perf, now = performance.now();
   if (!game.boxes.some(bx => bx.bet && !bx.done)) {
-    game.betMsg = 'Betting is over for this game';
+    say('Betting is over for this game');
     console.log('[WordGame] Betting phase ended with no bets');
     if (!game.over) layoutPlay(); markAll(); return;
   }
@@ -3240,7 +3330,7 @@ function endBetPhase() {
     if (!wrong) {                                                    // whole word right: double the bet back, locked in
       bx.cells.forEach(id => { game.tiles[id].glowAt = now; });
       pf.hits += right; pf.streak += right; pf.streakBest = Math.max(pf.streakBest, pf.streak);
-      gain += 2 * stake; won++;
+      gain += 2 * stake; won++; bx.chipsIn = 2 * stake;   // its solved message shows the payout
       spawnChips('in', 2 * stake, r.x + r.w / 2, r.y + r.h / 2);
     } else {                                                         // not the whole word: the bet is gone, everything goes back
       bx.cells.forEach((id, i) => { if (id != null) { game.tiles[id].where = { type: 'tray' }; bx.cells[i] = null; } });
@@ -3255,7 +3345,7 @@ function endBetPhase() {
   });
   game.chips += gain - loss; saveChips();
   game.betRes = { rows, won, lost, staked, back: gain, suicide: loss, jumble: won > 0 && settings.jumble };   // #Jumble: starts at Continue
-  game.betMsg = `Bet results: ${won} won, ${lost} lost  (bet ${staked}, ${gain} back)`;
+  say(`Bet results: ${won} won, ${lost} lost  (bet ${staked}, ${gain} back)`);
   console.log(`[WordGame] ${game.betMsg}; chips now ${game.chips}`);
   startShow('letter');
   quietWordSfx = true; game.boxes.forEach((bx, b) => checkBox(b)); quietWordSfx = false;   // one sound for the whole settle
@@ -3267,6 +3357,7 @@ function endBetPhase() {
 // #Bet #Jumble | uses: game, BUY_COST, saveChips, openBox, spawnChips, lay.cells, checkBox, layoutPlay, markAll, settings.jumble, isHintBox, startJumble | used by: BUY LETTER button
 // Spends 10 chips to place one correct letter (never into a bet word). Can't be bought on credit.
 function buyLetter() {
+  if (game.test) { say('Test board: no letters for sale'); markAll(); return; }   // #HuntTest
   if (game.chips < BUY_COST) return;
   const open = openBox(), spots = [];
   game.boxes.forEach((bx, b) => {
@@ -3277,12 +3368,12 @@ function buyLetter() {
       if (t) spots.push({ b, i, t });
     });
   });
-  if (!spots.length) { game.betMsg = 'No letter to buy right now'; markAll(); return; }
+  if (!spots.length) { say('No letter to buy right now'); markAll(); return; }
   const { b, i, t } = spots[Math.floor(Math.random() * spots.length)];
   game.boxes[b].cells[i] = t.id; t.where = { type: 'cell', b, i }; t.glowAt = performance.now();
   game.chips -= BUY_COST; saveChips();
   { const cc = lay.cells[b][i]; spawnChips('out', BUY_COST, cc.x + cc.s / 2, cc.y + cc.s / 2); }   // #Chips: pay for it
-  game.betMsg = `Bought a letter (−${BUY_COST} chips)`;
+  say(`Bought a letter (−${BUY_COST} chips)`);
   if (settings.jumble && !isHintBox(b, i)) startJumble('bought letter');   // #Jumble restrictor (not the hint box)
   console.log(`[WordGame] Bought "${t.ch}" for word ${b + 1}, cell ${i + 1}; chips now ${game.chips}`);
   checkBox(b);
@@ -3589,6 +3680,7 @@ function closePerf() {
 function commitPerf() {
   const p = game.perf;
   if (!p || p.committed) return;
+  if (game.test) { p.committed = true; if (p.pauseAt != null) { p.paused += performance.now() - p.pauseAt; p.pauseAt = null; game.perfOpen = false; } endHuntTest(); return; }   // #HuntTest: saves nothing
   if (p.pauseAt != null) { p.paused += performance.now() - p.pauseAt; p.pauseAt = null; game.perfOpen = false; }
   const mins = perfMinutes();
   store.hits += p.hits; store.misses += p.misses; store.games++; store.words += game.spelled;
