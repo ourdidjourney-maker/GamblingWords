@@ -138,10 +138,13 @@ const settings = { level: 'easy', lengths: [3, 4], freshPick: true, boxes: 8,   
   missLimit: 0, rateFloor: 0, wordClock: 0, fadeTray: false, orderLock: false, suicide: false, jumble: false };   // restrictors: 0 / false = Off
 const SUICIDE_COST = 1;               // Suicide restrictor: chips taken for every miss
 const FADE_TRAY_MS = 10000;          // Fading tray: letters go blank this long after a board is dealt
-const STATUS = { x: 730, y: 978, w: 580, h: 58 };   // restrictor status window during play (layoutPlay narrows it in Betting mode)
-const RATIO = { x: 80, y: 978, w: 620, h: 58 };     // hits/misses window during play (layoutPlay narrows it in Betting mode)
-const CHIPS = { x: 804, y: 978, w: 200, h: 58 };   // 70 px left of where it was: room for the #Pointer LED icon in the bottom row
-const HUNT_ICON = { x: 0, y: 1007, r: 15 };   // #Hunt: crosshair in the bottom row while Hunt is on (layoutPlay centres it in the gap after CHIPS)
+// #Layout: every piece of the play screen's bottom row (windows and buttons) shares this height and top, so the row sits in
+// the band between the tray's frame (ends at y 970) and the cabinet's inner pinstripe (y 1022), touching neither.
+const BOTTOM_BAR = { y: 975, h: 44 };
+const STATUS = { x: 730, y: BOTTOM_BAR.y, w: 580, h: BOTTOM_BAR.h };   // restrictor status window during play (layoutPlay narrows it in Betting mode)
+const RATIO = { x: 80, y: BOTTOM_BAR.y, w: 620, h: BOTTOM_BAR.h };     // hits/misses window during play (layoutPlay narrows it in Betting mode)
+const CHIPS = { x: 804, y: BOTTOM_BAR.y, w: 200, h: BOTTOM_BAR.h };   // 70 px left of where it was: room for the #Pointer LED icon in the bottom row
+const HUNT_ICON = { x: 0, y: BOTTOM_BAR.y + BOTTOM_BAR.h / 2, r: 15 };   // #Hunt: crosshair in the bottom row while Hunt is on (layoutPlay centres it in the gap after CHIPS)
 // #Effects: each one can be switched off in the EFFECTS panel to lighten the load on the computer
 const FX_LIST = [['show', 'Marquee light show'], ['flare', 'Lens flare'], ['dirt', 'Lens dust'], ['held', 'Held letter light'],
   ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['frowns', 'Frowny reels'], ['hover', 'Hover reels'], ['showgirl', 'Showgirl pop-up'], ['huntress', 'Huntress pop-up'], ['skulls', 'Skulls'], ['jumble', 'Jumble flight'], ['threeD', '3D look']];
@@ -717,6 +720,11 @@ function drawFrame(T, x, y, w, h, bezel) {
   const z = bezel || 10;
   bevelRect(T, x, y, w, h, 12, Math.min(8, z - 2), 0.5, 0.7, brass(T, y, y + h), 1, 0.3);
   const gx = x + z, gy = y + z, gw = w - 2 * z, gh = h - 2 * z;
+  drawGlass(T, gx, gy, gw, gh);
+}
+// #Draw | uses: bevelRect, rrPath, PAL | used by: drawFrame, drawPlate (glass)
+// Dark glass: smooth (catches the lights) with a faint diagonal sheen.
+function drawGlass(T, gx, gy, gw, gh) {
   bevelRect(T, gx, gy, gw, gh, 6, 5, 0.7, 0.3, PAL.glass, 0, 0.08);
   const c = T.col; c.save(); rrPath(c, gx, gy, gw, gh, 6); c.clip();
   const g = c.createLinearGradient(gx, gy, gx + Math.min(gw, gh * 3), gy + gh);
@@ -839,9 +847,16 @@ function drawButtonBody(T, b) {
     textAll(T, lbl, cx, cy, font(fs, true), PAL.ink, 0.68, 'center', 2);
     return;
   }
-  bevelRect(T, b.x, b.y, b.w, b.h, 10, 5, 0.5, 0.72, brass(T, b.y, b.y + b.h), 1, 0.3);
-  bevelRect(T, b.x + 4, b.y + 4, b.w - 8, b.h - 8, 8, 5, 0.72, 0.66, PAL.lacquer, 0, 0.16);
+  drawPlate(T, b.x, b.y, b.w, b.h);
   textAll(T, lbl, cx, cy, font(fs, true), PAL.brassText, null, 'center', 2);
+}
+// #Draw | uses: bevelRect, brass, PAL, drawGlass | used by: drawButtonBody, drawRatio, drawStatus
+// The look of an unselected button: a thin brass rim around black lacquer. glass = the bottom row's windows: the same thin
+// rim, with dark glass inside (so the whole row matches the buttons and the windows keep their glass).
+function drawPlate(T, x, y, w, h, glass) {
+  bevelRect(T, x, y, w, h, 10, 5, 0.5, 0.72, brass(T, y, y + h), 1, 0.3);
+  if (glass) drawGlass(T, x + 4, y + 4, w - 8, h - 8);
+  else bevelRect(T, x + 4, y + 4, w - 8, h - 8, 8, 5, 0.72, 0.66, PAL.lacquer, 0, 0.16);
 }
 // #Draw #Setup | uses: strokeAll, brass, textAll, font, PAL | used by: drawSetup
 // Framed panel: double brass outline with its title set into the top line.
@@ -1021,13 +1036,13 @@ function ratioText() {
 // Ratio window: bottom-left of the cabinet during play.
 function drawRatio(T) {
   if (inView(RATIO.x, RATIO.y, RATIO.w, RATIO.h)) {
-    drawFrame(T, RATIO.x, RATIO.y, RATIO.w, RATIO.h);
-    textAll(T, ratioText(), RATIO.x + RATIO.w / 2, RATIO.y + 30, font(RATIO.w < 500 ? 18 : 22, true), PAL.cream, null, 'center', 1);
+    drawPlate(T, RATIO.x, RATIO.y, RATIO.w, RATIO.h, true);   // same rim as the buttons, glass inside
+    textAll(T, ratioText(), RATIO.x + RATIO.w / 2, RATIO.y + RATIO.h / 2 + 2, font(RATIO.w < 500 ? 18 : 22, true), PAL.cream, null, 'center', 1);
   }
   if (inView(CHIPS.x, CHIPS.y, CHIPS.w, CHIPS.h)) {                                      // #Bet chips window (every game)
-    drawFrame(T, CHIPS.x, CHIPS.y, CHIPS.w, CHIPS.h);
+    drawPlate(T, CHIPS.x, CHIPS.y, CHIPS.w, CHIPS.h, true);   // same rim as the buttons, glass inside
     const flash = performance.now() - chipsFlashAt < CHIP_FLASH_MS;   // #Chips: a chip just landed
-    textAll(T, `CHIPS ${game.chips}`, CHIPS.x + CHIPS.w / 2, CHIPS.y + 30, font(flash ? 26 : 22, true), game.chips < 0 ? PAL.bad : flash ? '#fff4d0' : PAL.brassText, null, 'center', 2);
+    textAll(T, `CHIPS ${game.chips}`, CHIPS.x + CHIPS.w / 2, CHIPS.y + CHIPS.h / 2 + 2, font(flash ? 26 : 22, true), game.chips < 0 ? PAL.bad : flash ? '#fff4d0' : PAL.brassText, null, 'center', 2);
   }
   if (settings.hunt) drawCrosshair(T, HUNT_ICON.x, HUNT_ICON.y, HUNT_ICON.r);   // #Hunt: a reminder that Hunt is on
 }
@@ -1065,7 +1080,7 @@ function drawStatus(T) {
   if (!inView(STATUS.x, STATUS.y, STATUS.w, STATUS.h)) return;
   const parts = statusParts();
   if (!parts.length) return;
-  drawFrame(T, STATUS.x, STATUS.y, STATUS.w, STATUS.h);
+  drawPlate(T, STATUS.x, STATUS.y, STATUS.w, STATUS.h, true);   // same rim as the buttons, glass inside
   const L = fitStatus(T, parts, STATUS.w - 28, STATUS.h - 12);
   L.lines.forEach((ln, k) => textAll(T, ln, STATUS.x + STATUS.w / 2, STATUS.y + STATUS.h / 2 + (k - (L.lines.length - 1) / 2) * L.px * 1.08,
     font(L.px, true), PAL.amber, null, 'center', 1));
@@ -1247,7 +1262,7 @@ function layoutPlay() {
   // LOAN (when switched on at setup) takes a slice of the status window
   Object.assign(RATIO, { x: 80, w: 334 }); Object.assign(STATUS, { x: 429, w: settings.loan ? 230 : 360 });   // status text shrinks / wraps to fit
   const B = [];
-  if (settings.loan) B.push({ x: 672, y: 982, w: 122, h: 50, label: 'Loan', act: openLoan });
+  if (settings.loan) B.push({ x: 672, y: BOTTOM_BAR.y, w: 122, h: BOTTOM_BAR.h, label: 'Loan', act: openLoan });
   // right-hand buttons, packed right to left from the window edge (10 px apart)
   const R = [];
   if (settings.hunt) R.push({ w: 56, label: '', icon: 'book', act: openDict });   // #MyWords: next to the Hunt crosshair
@@ -1258,7 +1273,7 @@ function layoutPlay() {
   R.push({ w: 100, label: 'PERF', act: openPerf });
   if (!settings.timed) R.push({ w: 145, label: 'End Game', act: () => endGame('button') });
   let x = 1840;
-  for (let k = R.length - 1; k >= 0; k--) { x -= R[k].w; B.push(Object.assign({ x, y: 982, h: 50 }, R[k])); x -= 10; }
+  for (let k = R.length - 1; k >= 0; k--) { x -= R[k].w; B.push(Object.assign({ x, y: BOTTOM_BAR.y, h: BOTTOM_BAR.h }, R[k])); x -= 10; }
   if (x + 10 < CHIPS.x + CHIPS.w + 10) console.error('[WordGame] Bottom row too wide: buttons start at x', x + 10, 'but CHIPS ends at', CHIPS.x + CHIPS.w);
   HUNT_ICON.x = Math.round((CHIPS.x + CHIPS.w + x + 10) / 2);   // #Hunt: middle of the gap between CHIPS and the first button
   if (x + 10 - (CHIPS.x + CHIPS.w) < 2 * HUNT_ICON.r + 4) console.error('[WordGame] Bottom row: no room for the Hunt crosshair, gap', x + 10 - (CHIPS.x + CHIPS.w));
@@ -1490,6 +1505,7 @@ function onUp(e) {
     if (settings.jumble && !isHintBox(c.b, c.i)) startJumble('right letter');   // #Jumble restrictor (not the hint box)
   } else {
     const huntW = (c && box.cells[c.i] == null) ? huntWordFor(box, c.i, t.ch) : null;   // #Hunt: a different real word, not a miss
+    if (settings.hunt) console.log(`[WordGame] Hunt check: "${t.ch.toUpperCase()}" dropped -> ${huntWhy(c0, c, box, t.ch, huntW)}`);   // provenance: why it did or did not count
     if (huntW) huntFound(huntW, t, c);
     else if (c && box.cells[c.i] == null) {           // wrong letter on an empty cell = miss
       game.perf.misses++; game.perf.streak = 0; sfx('thunk', { delay: FALL_MS / 1000 });
@@ -2189,6 +2205,21 @@ function huntWordFor(box, i, ch) {
   if (box.cells.some((id, k) => k !== i && id == null)) return null;
   const w = box.word.slice(0, i) + ch + box.word.slice(i + 1);
   return w !== box.word && huntIsWord(w) ? w : null;
+}
+// #Hunt | uses: settings.hunt, openBox, huntIsWord | used by: onUp (console, Hunt on only)
+// In plain words, why a wrong letter did or did not count as a hunt: c0 = where it landed, c = after Order lock.
+function huntWhy(c0, c, box, ch, huntW) {
+  if (!c0) return 'not a hunt: the letter did not land on a box';
+  if (!c) return `not a hunt: word ${c0.b + 1} is closed (Order lock opens word ${openBox() + 1} next)`;
+  const word = box.word.toUpperCase(), made = (box.word.slice(0, c.i) + ch + box.word.slice(c.i + 1)).toUpperCase();
+  if (box.cells[c.i] != null) return `not a hunt: spot ${c.i + 1} of word ${c.b + 1} is already filled`;
+  if (huntW) return `${made} counts as a hunt in word ${c.b + 1} (its word is ${word})` + (game.hunt.found.includes(huntW) ? ', but it was already hunted this game: no chip' : '');
+  if (box.bet) return `not a hunt: word ${c.b + 1} is a bet word`;
+  if (box.done) return `not a hunt: word ${c.b + 1} is already solved`;
+  const empty = box.cells.filter((id, k) => k !== c.i && id == null).length;
+  if (empty) return `not a hunt: ${empty} other ${empty === 1 ? 'spot' : 'spots'} of word ${c.b + 1} still empty (a hunt fills the last empty spot)`;
+  if (made === word) return `the right letter`;
+  return `not a hunt: ${made} is not a word the game knows (word ${c.b + 1} is ${word})`;
 }
 // #Hunt | uses: game.hunt, startSettle, fx.settle, startShowgirl, spawnChips (half), lay.cells, addSkull | used by: onUp
 // A hunted word: not a miss. The letter drops in and goes back to the tray (the box still wants its own word);
