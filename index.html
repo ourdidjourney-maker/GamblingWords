@@ -68,7 +68,9 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Effects  EFFECTS panel (setup, and PERF during play): 15 effects switched on/off, saved in the browser
      #Loan     loans: LOAN switch at setup, LOAN button + panel in play, borrow as often as wanted, 10% interest per new game while owed
      #Bet      Betting mode: one-time opening phase (bet lights, BETTING switch = reveal), chips, BUY LETTER
-               lost bet word = 1 miss + 2 chips per wrong/empty box + BET_LOSS (5); won = BET_WIN (5) + 1 per letter
+               bet light opens the BET panel (any amount 1..BET_MAX, chips leave the pile, can go below zero; Change / Remove);
+               won = double the bet back; lost = bet gone + 1 miss (+ Suicide 1); then the BET RESULTS panel, paused till Continue
+               bet lights sit mid-gap (BET_LIGHT.GAP 44 px between boxes on Betting games); lit = blue bulb; a real shader light like the skulls (uBet: light on the brass, lit lens dust, halo), pulsing
      #Show     marquee light show: bulbs + the light they throw (shader uFlash)
      #Perf     personal progress: saved in this browser, PERF panel, encouraging lines
    ---------------------------------------------------------------------
@@ -157,7 +159,7 @@ let dictOpen = false;                 // #MyWords panel open over the setup scre
 let resetOpen = false;               // #Reset: the 'Reset everything?' panel is open over the setup screen
 let glLost = false;                  // the 3D view failed or stopped: the 3D look cannot be switched back on
 const BOTTOM_ROW = { x: 70, y: 968, w: 1780, h: 80 };   // #Render: the whole bottom row during play (windows + buttons)    // #Bet chips window (Betting mode only)
-const BUY_COST = 10, BET_WIN = 5, WRONG_COST = 2, BET_LOSS = 5;   // #Bet: chips to buy a letter, paid per won bet word, lost per wrong bet letter, lost per lost bet word
+const BUY_COST = 10, BET_MAX = 9999;   // #Bet: chips to buy a letter; the most chips one bet can hold
 
 const words = { name: '', easy: [], medium: [], hard: [] };
 let poolCache = null;
@@ -273,6 +275,7 @@ uniform float uDirt;    // #Effects: 1 = lens dust shows in light, 0 = switched 
 uniform vec3 uFlare;    // drop-target lens flare: xy = slot centre (0..1), z = strength (0 = off)
 uniform vec2 uFlareAnim; // x = grow (0..1) since the letter came over the slot, y = time in seconds (drift / breathing)
 uniform vec3 uHeld;     // the letter being dragged is a light: xy = its centre (0..1), z = strength (0 = nothing held)
+uniform vec3 uBet[12];  // #Bet lights: xy = centre (0..1), z = strength with the pulse (0 = off)
 uniform vec4 uSkull[8]; // #Hunt skull lights: xy = centre (0..1), z = strength (0 = off), w = heat (1 white-hot .. 0 cooled; +2 = white skull)
 uniform vec4 uPop;      // #Showgirl window picture: xy = top-left, zw = size (0..1 of the scene); z = 0 when not showing
 uniform float uPopK;    // #Showgirl: how strongly her picture bulges (curved-screen bend)
@@ -347,6 +350,13 @@ void main(){
       col += ggx(n,v,normalize(L5),alb,metal,rough,F0)*skc*sk.z*0.7/(0.06+d5);   // SKULL light: 0.5 = brightness, 0.06 = reach (bigger = wider)
     }
   }
+  for (int i = 0; i < 12; i++) {            // #Bet: each lit bet light is a blue light washing the brass around it
+    vec3 bt = uBet[i];
+    if (bt.z > 0.0) {
+      vec3 L6 = vec3(bt.x*asp, bt.y, 0.06)-P; float d6 = dot(L6,L6);
+      col += ggx(n,v,normalize(L6),alb,metal,rough,F0)*vec3(0.25,0.55,1.0)*bt.z*0.6/(0.05+d6);   // BET light: 0.6 = brightness, 0.05 = reach
+    }
+  }
   vec3 r = reflect(-v,n);                   // simple environment reflection
   float up = clamp(-r.y*0.5+0.5,0.0,1.0);
   vec3 env = mix(vec3(0.05,0.04,0.035), vec3(1.0,0.9,0.75), smoothstep(0.2,0.9,up));
@@ -391,6 +401,19 @@ void main(){
       vec3 skh = sk.w >= 2.0 ? mix(vec3(0.9, 0.92, 1.0), vec3(1.0, 0.85, 0.55), sk.w - 2.0) : mix(vec3(1.0, 0.4, 0.7), vec3(1.0, 0.85, 0.55), sk.w);
       col += skh * (exp(-kd / 0.006) * 0.45 + exp(-kd / 0.02) * 0.22 + exp(-kd / 0.08) * 0.14) * sk.z;   // halo: tight core, glow, wide wash
     }
+  }
+  float dirtBlue = 0.0;                     // #Bet: blue light falling on the lens dust
+  for (int i = 0; i < 12; i++) {             // #Bet: a bet light's glow lights the lens dust near it, with a soft blue halo
+    vec3 bt = uBet[i];
+    if (bt.z > 0.0) {
+      vec2 db = (s - bt.xy) * vec2(asp, 1.0); float bd = dot(db, db);
+      dirtBlue += exp(-bd / 0.08) * bt.z * 0.8;
+      col += vec3(0.3, 0.6, 1.0) * (exp(-bd / 0.004) * 0.5 + exp(-bd / 0.015) * 0.24 + exp(-bd / 0.06) * 0.12) * bt.z;   // halo: tight core, glow, wide wash
+    }
+  }
+  if (dirtBlue > 0.0 && uDirt > 0.5) {
+    vec4 dtb = texture2D(tDirt, gl_FragCoord.xy / uRes);
+    col += vec3(0.35, 0.6, 1.0) * (dtb.r + dtb.g / 255.0) * 4.0 * dirtBlue * 0.35;
   }
   if (dirtLit > 0.0 && uDirt > 0.5) {      // grease and dust show only in light; pattern read from the baked texture
     vec4 dt = texture2D(tDirt, gl_FragCoord.xy / uRes);
@@ -471,6 +494,7 @@ function initGL() {
     uni.flareAnim = gl.getUniformLocation(prog, 'uFlareAnim');
     uni.held = gl.getUniformLocation(prog, 'uHeld');
     uni.skull = gl.getUniformLocation(prog, 'uSkull');   // #Hunt skull lights (array of 8)
+    uni.bet = gl.getUniformLocation(prog, 'uBet');       // #Bet lights (array of 12)
     uni.dirt = gl.getUniformLocation(prog, 'uDirt');
     uni.pop = gl.getUniformLocation(prog, 'uPop'); uni.popK = gl.getUniformLocation(prog, 'uPopK');
     gl.uniform2f(gl.getUniformLocation(prog, 'uTex'), W, H);
@@ -615,6 +639,7 @@ function present() {
     gl.uniform2f(uni.flareAnim, drag ? drag.grow || 0 : 0, performance.now() / 1000);
     const hl = heldLevel(); gl.uniform3f(uni.held, drag ? (drag.x + drag.s / 2) / W : 0, drag ? (drag.y + drag.s / 2) / H : 0, hl);
     gl.uniform4fv(uni.skull, skullLights(performance.now()));   // #Hunt: up to 8 lit skulls, newest first
+    gl.uniform3fv(uni.bet, betLights(performance.now()));       // #Bet: lit bet lights, pulsing
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   } else {
     flat.getContext('2d').drawImage(C.colC, 0, 0, flat.width, flat.height);
@@ -982,7 +1007,7 @@ function drawBoxes(T) {
   const now = performance.now(), open = openBox();
   game.boxes.forEach((bx, b) => {
     const r = lay.boxRects[b];
-    if (!inView(r.x - 30, r.y - 8, r.w + 38, r.h + 16)) return;   // includes the bet light left of the box
+    if (!inView(r.x - BET_LIGHT.GAP / 2 - BET_LIGHT.RING - 4, r.y - 8, r.w + BET_LIGHT.GAP / 2 + BET_LIGHT.RING + 12, r.h + 16)) return;   // includes the bet light left of the box
     bevelRect(T, r.x, r.y, r.w, r.h, 10, 7, 0.5, 0.7, brass(T, r.y, r.y + r.h), 1, 0.3);
     lay.cells[b].forEach((c, i) => {
       bevelRect(T, c.x, c.y, c.s, c.s, 5, 5, 0.7, 0.32, PAL.glass, 0, 0.08);
@@ -1002,12 +1027,12 @@ function drawBoxes(T) {
         else drawTile(T, c.x + 3, c.y + 3, c.s - 6, tt.ch, 0, tileHeat(tt, now)); }
     });
     if (open >= 0 && b !== open && !bx.done) { T.col.fillStyle = 'rgba(0,0,0,0.5)'; T.col.fillRect(r.x, r.y, r.w, r.h); }   // not open yet
-    if (game.betPhase && !bx.done) {        // #Bet light (betting phase only): brass ring, dark when off, glowing red when bet
-      const L = betLight(b);
-      for (const [rad, k] of [[11, 'ring'], [7.5, 'bulb']]) for (const c of ['col', 'hgt', 'mr']) {
+    if (game.betPhase && !bx.done) {        // #Bet light (betting phase only): brass ring, dark when off, blue when bet (its light, halo and pulse are in the shader: betLights)
+      const L = betLight(b), BL = BET_LIGHT;
+      for (const [rad, k] of [[BL.RING, 'ring'], [BL.BULB, 'bulb']]) for (const c of ['col', 'hgt', 'mr']) {
         const x = T[c]; x.beginPath(); x.arc(L.x, L.y, rad, 0, Math.PI * 2);
-        x.fillStyle = c === 'col' ? (k === 'ring' ? '#c9a14a' : bx.bet ? '#ff3a1a' : '#16141a')
-          : c === 'hgt' ? gray(k === 'ring' ? 0.66 : 0.7) : (k === 'ring' ? mrStyle(1, 0.3) : mrStyle(0, 0.2, bx.bet ? 0.9 : 0));
+        x.fillStyle = c === 'col' ? (k === 'ring' ? '#c9a14a' : bx.bet ? '#3f8cff' : '#16141a')
+          : c === 'hgt' ? gray(k === 'ring' ? 0.66 : 0.7) : (k === 'ring' ? mrStyle(1, 0.3) : mrStyle(0, 0.2, bx.bet ? 0.6 : 0));
         x.fill();
       }
     }
@@ -1209,7 +1234,7 @@ function drawScene(T, cabinetDone) {
   drawFire(T, 'flame');                  // #Hunt: flames over them
   drawPointerLed(T);                     // #Pointer LED beside the mouse
   drawShowgirl(T);                       // #Showgirl window, above the board, under the panels
-  if (game.perfOpen) { if (game.loanOpen) drawLoan(T); else if (game.dictOpen) drawDict(T); else if (game.fxOpen) drawFx(T); else drawPerf(T); }
+  if (game.perfOpen) { if (game.stakeOpen) drawStake(T); else if (game.betResOpen) drawBetRes(T); else if (game.loanOpen) drawLoan(T); else if (game.dictOpen) drawDict(T); else if (game.fxOpen) drawFx(T); else drawPerf(T); }
   if (game.over) drawOver(T);
 }
 
@@ -1298,6 +1323,8 @@ function layoutSetup() {
 }
 // #Layout #Game #Perf #Bet #Loan | uses: settings (incl. loan), HUNT_ICON, CHIPS, game.perfOpen, game.loanOpen, game.chips, game.betPhase, RATIO, STATUS, BUY_COST, buyLetter, endBetPhase, endGame, openPerf, closePerf, openLoan, loanButtons | used by: startGame, frame (new board), openPerf, closePerf, onUp, toggleBet, buyLetter, endBetPhase
 function layoutPlay() {
+  if (game.perfOpen && game.stakeOpen) { ui.buttons = stakeButtons(); return; }   // #Bet: BET panel open
+  if (game.perfOpen && game.betResOpen) { ui.buttons = [{ x: 810, y: 845, w: 300, h: 66, label: 'Continue', sel: true, act: closeBetRes }]; return; }   // #Bet: BET RESULTS
   if (game.perfOpen && game.loanOpen) { ui.buttons = loanButtons(); return; }   // #Loan panel open
   if (game.perfOpen && game.dictOpen) { ui.buttons = dictButtons(() => { game.dictOpen = false; closePerf(); }); return; }   // #MyWords panel open
   if (game.perfOpen && game.fxOpen) { ui.buttons = fxButtons(() => { game.fxOpen = false; closePerf(); }); return; }   // #Effects panel open
@@ -1310,7 +1337,7 @@ function layoutPlay() {
   if (settings.loan) B.push({ x: 672, y: BOTTOM_BAR.y, w: 122, h: BOTTOM_BAR.h, label: 'Loan', act: openLoan });
   // right-hand buttons, packed right to left from the window edge (10 px apart)
   const R = [];
-  if (settings.hunt) R.push({ w: 56, label: '', icon: 'book', act: openDict });   // #MyWords: next to the Hunt crosshair
+  if (settings.hunt && !game.betPhase) R.push({ w: 56, label: '', icon: 'book', act: openDict });   // #MyWords: next to the Hunt crosshair; hidden until betting is over
   R.push({ w: 150, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter });
   if (settings.betting) R.push({ w: 130, label: 'Betting', sel: game.betPhase, dis: !game.betPhase, act: endBetPhase });
   R.push({ w: 56, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
@@ -1335,7 +1362,7 @@ function layoutOver() {
 function layoutBoard() {
   // Word boxes: every letter box on a board is the same size, the biggest that fits. Each word takes only the width it
   // needs; 1 to 4 words per row are tried (in order, never more than 4) and the layout giving the biggest boxes wins.
-  const N = game.boxes.length, gap = 24, rowGap = 18, pad = 14, cg = 4;
+  const N = game.boxes.length, gap = settings.betting ? BET_LIGHT.GAP : 24, rowGap = 18, pad = 14, cg = 4;   // #Bet: wider gap on Betting games, so the bet lights sit clear of both boxes
   const Ls = game.boxes.map(b => b.word.length);
   const fit = per => {                     // box size if each row holds 'per' words
     const rows = Math.ceil(N / per);
@@ -1632,7 +1659,7 @@ function startGame() {
     game.betMsg += `   \u00b7   Hunt payout: +${add}`;
     console.log(`[WordGame] Hunt payout: +${add} chips from last game's hunted words; chips now ${game.chips}`);
   }
-  game.loanOpen = false; game.fxOpen = false; game.dictOpen = false;
+  game.loanOpen = false; game.fxOpen = false; game.dictOpen = false; game.stakeOpen = false; game.betResOpen = false; game.betRes = null;   // #Bet panels
   game.watch = { boardStart: null, boardEnd: null, gameStart: null, stopAt: null, best: null, boards: 0, gameMs: null, shown: -1 };   // #Stopwatch
   if (store.owed > 0) {                                  // #Loan: still owed from an earlier game -> interest
     const add = Math.max(LOAN_MIN_INTEREST, Math.ceil(store.owed * LOAN_RATE));
@@ -1771,7 +1798,7 @@ function frame() {
     if (showT(now) == null) SHOW.kind = null;
     for (const r of bulbStrips()) markDirty(r);
   }
-  if (game.screen === 'play') { stepSettle(now); stepJumble(now); stepShowgirl(now); stepSkulls(now); }
+  if (game.screen === 'play') { stepSettle(now); stepJumble(now); stepShowgirl(now); stepSkulls(now); stepBetLights(); }   // #Bet: pulsing lights
   stepHover(now);                        // #Reels: hover spin (also stops it when leaving play)
   if (game.screen === 'play') stepWatch();   // #Stopwatch: redraw the display each tenth of a second   // #Settle: letters falling in / rattling / flying home
   if (flyChips.length || performance.now() - chipsFlashAt < CHIP_FLASH_MS + 50) stepChips(now);   // #Chips in flight
@@ -2566,7 +2593,8 @@ const POP_CLIPS = { showgirl: { video: girlVideo, name: 'Showgirl', fx: 'showgir
 for (const c of Object.values(POP_CLIPS)) c.src = c.video.src;   // #Speed: kept so flushGame can let a clip go and startShowgirl can put it back
 for (const c of Object.values(POP_CLIPS)) {
   c.video.preload = 'auto'; c.video.playsInline = true;
-  c.video.addEventListener('error', () => console.error(`[WordGame] ${c.name} clip could not be read:`, c.video.error));
+  c.video.addEventListener('error', () => { if (!c.video.getAttribute('src')) return;   // #Speed: emptied on purpose by flushGame, not a failure
+    console.error(`[WordGame] ${c.name} clip could not be read:`, c.video.error); });
 }
 const girl = { on: false, at: 0, closeAt: 0, plays: 0, clip: 'showgirl' };   // the pop-up window; clip = which one it plays
 // #Showgirl | uses: girl, POP_CLIPS | used by: stopShowgirl, stepShowgirl, drawShowgirl
@@ -3080,25 +3108,114 @@ function drawLoan(T) {
 // --------------------------------------------------------------- #Bet (Betting mode)
 // #Bet #Layout | uses: lay.boxRects | used by: drawBoxes, onClick
 // Where a word's bet light sits: just left of its box.
-function betLight(b) { const r = lay.boxRects[b]; return { x: r.x - 14, y: r.y + r.h / 2 }; }
-// #Bet | uses: game, layoutPlay, markAll | used by: onClick (bet light, betting phase only)
-// A light can be switched until the first letter goes into that word. Needs at least 1 chip to switch on.
+// #Bet: the light sits in the middle of the gap left of its box (BET_LIGHT.GAP wide on Betting games).
+// Lit = steady blue bulb; the light itself is in the shader (betLights -> uBet), like the skulls: blue light on the brass,
+// lit lens dust and a blue halo, pulsing once every PULSE_MS (stepBetLights asks for a shader-only redraw).
+const BET_LIGHT = { GAP: 44, RING: 11, BULB: 7.5, PULSE_MS: 1400 };
+function betLight(b) { const r = lay.boxRects[b]; return { x: r.x - BET_LIGHT.GAP / 2, y: r.y + r.h / 2 }; }
+// #Bet | uses: BET_LIGHT | used by: drawBoxes (bet light). 0.45 .. 1, once every PULSE_MS.
+function betPulse(now) { return 0.725 + 0.275 * Math.sin(now / BET_LIGHT.PULSE_MS * Math.PI * 2); }
+// #Bet #Core | uses: game, needPresent | used by: frame. Keeps the shader redrawing while lit lights pulse.
+function stepBetLights() {
+  if (!game.betPhase || game.over) return;
+  if (game.boxes.some(bx => bx.bet && !bx.done)) needPresent = true;   // shader only: nothing re-sent
+}
+// #Bet #Render | uses: game, betLight, betPulse, W, H | used by: present (shader uBet)
+function betLights(now) {
+  const out = new Float32Array(36);
+  if (game.screen !== 'play' || !game.betPhase || game.over) return out;
+  let n = 0;
+  game.boxes.forEach((bx, b) => { if (bx.bet && !bx.done && n < 12) { const L = betLight(b); out.set([L.x / W, L.y / H, betPulse(now)], 3 * n++); } });
+  return out;
+}
+// #Bet | uses: game, drag, layoutPlay, markAll | used by: onClick (bet light, betting phase only)
+// Opens the BET panel for a word (pauses the game, same pause as PERF). A bet can change until the first letter goes into that word.
 function toggleBet(b) {
   const bx = game.boxes[b];
-  if (!game.betPhase) return;
+  if (!game.betPhase || drag) return;
   if (bx.cells.some(id => id != null)) { game.betMsg = 'Bets can only change before a word has letters'; markAll(); return; }
-  if (!bx.bet && game.chips < 1) { game.betMsg = 'You need at least 1 chip to bet'; markAll(); return; }
-  bx.bet = !bx.bet;                                    // #Hunt: a bet word can't be hunted, so its words leave the possible count (huntBoardWords)
-  game.betMsg = bx.bet ? `Bet placed on word ${b + 1}` : `Bet taken off word ${b + 1}`;
-  console.log(`[WordGame] ${game.betMsg} (chips ${game.chips})`);
+  game.perfOpen = true; game.stakeOpen = true; game.stakeBox = b; game.stakeAmt = bx.bet ? bx.stake : 1; game.perf.pauseAt = performance.now();
   layoutPlay(); markAll();
 }
-// #Bet #Jumble | uses: game, settings (suicide, jumble), startJumble, BET_WIN, BET_LOSS, WRONG_COST, SUICIDE_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
+// #Bet #Input | uses: closePerf | used by: BET panel Cancel, placeStake, removeStake
+function closeStake() { game.stakeOpen = false; closePerf(); }
+// #Bet | uses: game, saveChips, spawnChips, betLight, closeStake | used by: BET panel Place bet
+// The chips leave the pile when the bet is placed (the pile can go below zero). Changing a bet hands back the old amount first.
+function placeStake() {
+  const b = game.stakeBox, bx = game.boxes[b], amt = game.stakeAmt, back = bx.bet ? bx.stake : 0, L = betLight(b);
+  game.chips += back - amt; bx.bet = true; bx.stake = amt; saveChips();   // #Hunt: a bet word can't be hunted (huntBoardWords)
+  if (amt > back) spawnChips('out', amt - back, L.x, L.y); else if (back > amt) spawnChips('in', back - amt, L.x, L.y);
+  game.betMsg = `Bet ${amt} on word ${b + 1}`;
+  console.log(`[WordGame] ${game.betMsg} (was ${back}); chips now ${game.chips}`);
+  closeStake();
+}
+// #Bet | uses: game, saveChips, spawnChips, betLight, closeStake | used by: BET panel Remove
+function removeStake() {
+  const b = game.stakeBox, bx = game.boxes[b], back = bx.stake || 0, L = betLight(b);
+  game.chips += back; bx.bet = false; bx.stake = 0; saveChips();
+  if (back) spawnChips('in', back, L.x, L.y);
+  game.betMsg = `Bet taken off word ${b + 1} (+${back} back)`;
+  console.log(`[WordGame] ${game.betMsg}; chips now ${game.chips}`);
+  closeStake();
+}
+// #Bet #Layout | uses: game, BET_MAX, placeStake, removeStake, closeStake, layoutPlay, markAll | used by: layoutPlay
+function stakeButtons() {
+  const B = [], a = game.stakeAmt, bx = game.boxes[game.stakeBox];
+  const step = d => () => { game.stakeAmt = Math.max(1, Math.min(BET_MAX, game.stakeAmt + d)); layoutPlay(); markAll(); };
+  B.push({ x: 600, y: 430, w: 90, h: 64, label: '\u221210', dis: a <= 1, act: step(-10) });
+  B.push({ x: 700, y: 430, w: 80, h: 64, label: '\u2212', dis: a <= 1, act: step(-1) });
+  B.push({ x: 790, y: 430, w: 340, h: 64, label: String(a), kind: 'val' });
+  B.push({ x: 1140, y: 430, w: 80, h: 64, label: '+', dis: a >= BET_MAX, act: step(1) });
+  B.push({ x: 1230, y: 430, w: 90, h: 64, label: '+10', dis: a >= BET_MAX, act: step(10) });
+  B.push({ x: 610, y: 580, w: 220, h: 66, label: bx.bet ? 'Change bet' : 'Place bet', sel: true, act: placeStake });
+  B.push({ x: 850, y: 580, w: 220, h: 66, label: 'Remove', dis: !bx.bet, act: removeStake });
+  B.push({ x: 1090, y: 580, w: 220, h: 66, label: 'Cancel', act: closeStake });
+  return B;
+}
+// #Bet #Draw | uses: game, drawFrame, textAll, font, PAL, drawButton, ui.buttons | used by: drawScene
+function drawStake(T) {
+  T.col.fillStyle = 'rgba(0,0,0,0.6)'; T.col.fillRect(0, 0, W, H);
+  drawFrame(T, 560, 240, 800, 450);
+  const b = game.stakeBox, a = game.stakeAmt, bx = game.boxes[b];
+  textAll(T, 'BET', W / 2, 295, font(40, true), PAL.brassText, null, 'center', 5);
+  textAll(T, `Word ${b + 1}  \u00b7  ${bx.word.length} letters`, W / 2, 350, font(26, true), PAL.cream, null);
+  textAll(T, `Chips: ${game.chips}${bx.bet ? `   \u00b7   on this word now: ${bx.stake}` : ''}`, W / 2, 395, font(22, true), game.chips < 0 ? PAL.bad : PAL.soft, null);
+  textAll(T, `Win: ${2 * a} back (+${a}).   Lose: the ${a} is gone, and it counts as 1 miss.`, W / 2, 535, font(20), PAL.soft, null);
+  for (const b2 of ui.buttons) drawButton(T, b2);
+}
+// #Bet #Input | uses: closePerf, startJumble, settings | used by: BET RESULTS Continue
+// Closes the results; a won bet's Jumble starts now, not behind the results screen.
+function closeBetRes() {
+  const j = game.betRes && game.betRes.jumble;
+  game.betResOpen = false; closePerf();
+  if (j) startJumble('bet won');
+}
+// #Bet #Draw | uses: game.betRes, drawFrame, textAll, font, PAL, drawButton, ui.buttons | used by: drawScene
+function drawBetRes(T) {
+  const R = game.betRes;
+  T.col.fillStyle = 'rgba(0,0,0,0.6)'; T.col.fillRect(0, 0, W, H);
+  drawFrame(T, 560, 150, 800, 780);
+  textAll(T, 'BET RESULTS', W / 2, 205, font(40, true), PAL.brassText, null, 'center', 5);
+  textAll(T, `${R.won} won   \u00b7   ${R.lost} lost`, W / 2, 250, font(24, true), PAL.cream, null);
+  R.rows.forEach((r, k) => {
+    const y = 300 + k * 36;
+    textAll(T, `Word ${r.b + 1}   ${r.won ? r.word.toUpperCase() : `(${r.n} letters)`}`, 610, y, font(22, true), PAL.cream, null, 'left');
+    textAll(T, `Bet ${r.stake}`, 1010, y, font(22), PAL.soft, null);
+    textAll(T, r.won ? `WON  +${r.back}` : 'LOST', 1310, y, font(22, true), r.won ? PAL.good : PAL.bad, null, 'right');
+  });
+  const net = R.back - R.staked - R.suicide;
+  textAll(T, `Bet in total: ${R.staked}   \u00b7   Paid back: ${R.back}`, W / 2, 745, font(22), PAL.soft, null);
+  textAll(T, `This round: ${net >= 0 ? '+' : '\u2212'}${Math.abs(net)} chips   \u00b7   Chips now: ${game.chips}`, W / 2, 782, font(24, true), net >= 0 ? PAL.good : PAL.bad, null);
+  textAll(T, R.suicide ? `Suicide: \u2212${R.suicide} (1 per lost bet). Each lost bet is 1 miss.` : (R.lost ? 'Each lost bet is 1 miss.' : ''), W / 2, 815, font(18), PAL.amber, null);
+  for (const b of ui.buttons) drawButton(T, b);
+}
+// #Bet #Jumble | uses: game, settings (suicide, jumble), SUICIDE_COST, saveChips, spawnChips, sfx, quietWordSfx, lay.boxRects, checkBox, checkRestrictors, startShow, layoutPlay, markAll | used by: BETTING switch
 // The reveal: ends the one-time betting phase for this game (lights gone, hints back, can't be switched on again).
-// Whole words only. A bet word spelled entirely right = +5 chips plus 1 per letter, locked in and solved.
-// Anything less is a loss: no payout at all, each wrong letter or empty cell costs 2 chips plus 5 for the lost bet,
+// Whole words only. A bet word spelled entirely right = double its bet back, locked in and solved.
+// Anything less is a loss: the bet (already taken from the pile when placed) is gone,
 // the lost bet counts as ONE miss (Miss limit, Hit rate floor, Suicide), and EVERY letter in
 // that word (right ones too) goes back to the tray; the word then plays on as normal.
+// Then the BET RESULTS panel opens (game paused like PERF); a won bet's Jumble starts at its Continue (closeBetRes).
 function endBetPhase() {
   if (!game.betPhase) return;
   game.betPhase = false;
@@ -3108,40 +3225,43 @@ function endBetPhase() {
     console.log('[WordGame] Betting phase ended with no bets');
     if (!game.over) layoutPlay(); markAll(); return;
   }
-  let won = 0, lost = 0, gain = 0, loss = 0;
+  let won = 0, lost = 0, gain = 0, loss = 0, staked = 0;
+  const rows = [];
   game.boxes.forEach((bx, b) => {
     if (!bx.bet || bx.done) return;
-    bx.bet = false;
+    const stake = bx.stake || 0;
+    bx.bet = false; bx.stake = 0; staked += stake;
     let right = 0, wrong = 0;
     bx.cells.forEach((id, i) => {
       if (id == null || game.tiles[id].ch !== bx.word[i]) wrong++;   // empty cell counts as wrong
       else right++;
     });
     const r = lay.boxRects[b];                                       // #Chips: show the win / loss
-    if (!wrong) {                                                    // whole word right: paid and locked in
+    if (!wrong) {                                                    // whole word right: double the bet back, locked in
       bx.cells.forEach(id => { game.tiles[id].glowAt = now; });
       pf.hits += right; pf.streak += right; pf.streakBest = Math.max(pf.streakBest, pf.streak);
-      gain += right + BET_WIN; won++;
-      spawnChips('in', right + BET_WIN, r.x + r.w / 2, r.y + r.h / 2);
-    } else {                                                         // not the whole word: a loss, everything goes back
+      gain += 2 * stake; won++;
+      spawnChips('in', 2 * stake, r.x + r.w / 2, r.y + r.h / 2);
+    } else {                                                         // not the whole word: the bet is gone, everything goes back
       bx.cells.forEach((id, i) => { if (id != null) { game.tiles[id].where = { type: 'tray' }; bx.cells[i] = null; } });
       bx.firstAt = null;
       pf.misses += 1; pf.streak = 0;                                  // a lost bet is ONE miss, however many boxes were wrong
-      const cost = wrong * WRONG_COST + BET_LOSS + (settings.suicide ? SUICIDE_COST : 0);   // 2 per wrong box + 5 for losing; Suicide: 1 for the miss
+      const cost = settings.suicide ? SUICIDE_COST : 0;               // Suicide: 1 for the miss
       loss += cost; lost++;
-      spawnChips('drop', cost);
+      if (cost) spawnChips('drop', cost);
     }
-    console.log(`[WordGame] Reveal word ${b + 1} "${bx.word}": ${right} right, ${wrong} wrong -> ${wrong ? `LOST (1 miss, \u2212${wrong * WRONG_COST + BET_LOSS + (settings.suicide ? SUICIDE_COST : 0)} chips), all letters back to the tray` : 'WON'}`);
+    rows.push({ b, word: bx.word, n: bx.word.length, stake, won: !wrong, back: wrong ? 0 : 2 * stake });
+    console.log(`[WordGame] Reveal word ${b + 1} "${bx.word}": bet ${stake}, ${right} right, ${wrong} wrong -> ${wrong ? `LOST (1 miss${loss ? ', Suicide \u22121' : ''})` : `WON, ${2 * stake} back`}`);
   });
   game.chips += gain - loss; saveChips();
-  if (won && settings.jumble) startJumble('bet won');   // #Jumble restrictor: one jumble for the reveal, after lost letters are back in the tray
-  game.betMsg = `Reveal: ${won} won, ${lost} lost  (+${gain} / −${loss} chips)`;
+  game.betRes = { rows, won, lost, staked, back: gain, suicide: loss, jumble: won > 0 && settings.jumble };   // #Jumble: starts at Continue
+  game.betMsg = `Bet results: ${won} won, ${lost} lost  (bet ${staked}, ${gain} back)`;
   console.log(`[WordGame] ${game.betMsg}; chips now ${game.chips}`);
   startShow('letter');
   quietWordSfx = true; game.boxes.forEach((bx, b) => checkBox(b)); quietWordSfx = false;   // one sound for the whole settle
   sfx(won ? 'jackpot' : loss ? 'thunk' : 'click');
   checkRestrictors();
-  if (!game.over) layoutPlay();
+  if (!game.over) { game.perfOpen = true; game.betResOpen = true; game.perf.pauseAt = performance.now(); layoutPlay(); }   // BET RESULTS, game paused till Continue
   markAll();
 }
 // #Bet #Jumble | uses: game, BUY_COST, saveChips, openBox, spawnChips, lay.cells, checkBox, layoutPlay, markAll, settings.jumble, isHintBox, startJumble | used by: BUY LETTER button
@@ -3256,15 +3376,15 @@ const RULES = [
     'Fading tray: 10 seconds after each board is dealt, the letters in the tray go blank. Remember where they are. Picking one up shows it.',
     'Order lock: words must be solved in order, left to right, top to bottom. Words that are not open yet are dimmed and take no letters. Free and bought letters go into the open word.',
     'Suicide: every miss costs 1 chip, on top of anything else. At the betting reveal, each lost bet is one miss. Chips can go below zero.',
-    'Jumble: every right letter, bought ones too, throws the tray letters in the air and they land in new spots. Not in the hint box. Catch one in the air if you can.',
+    'Jumble: every right letter, bought ones too, throws the tray letters in the air and they land in new spots. Not in the hint box. A won bet jumbles the tray once, after you click Continue on the BET RESULTS screen. Catch one in the air if you can.',
     'Pausing with PERF or LOAN also pauses the word clock and the fading tray.' ] },
   { title: 'BETTING', lines: [
     'Turn Betting on at the setup screen. Each game then opens with a one-time betting phase: the BETTING switch on the bottom row is lit. No chips, or no bets? Just click it and play on.',
     'During the betting phase there are no hints. Words you do not bet on play as normal and earn chips.',
-    'Bet on a word by clicking the light to its left. You need at least 1 chip, and the word must have no letters yet. Click again to take the bet off.',
+    'Click the light left of a word to bet on it. A small panel opens: set any amount with the minus and plus buttons, then Place bet. The chips leave your pile right away, and the pile can go below zero. The word must have no letters yet. Click the light again to change the bet or Remove it (your chips come back). While a bet is on, its light glows blue and pulses.',
     'In a word you bet on, letters stay wherever you drop them. Nothing locks in and nothing bounces back until the reveal. You can move them around.',
-    'Click the BETTING switch to end the phase. That is the reveal: your bets are judged, the lights go away, hints come back, and betting cannot be switched on again this game.',
-    'Whole words only. A word spelled entirely right pays 5 chips, plus 1 chip for each letter, and is solved. Anything less is a loss: no payout, each wrong letter or empty box costs 2 chips, losing the bet costs 5 more, and every letter in that word goes back to the tray.',
+    'Click the BETTING switch to end the phase. That is the reveal: your bets are judged, the lights go away, hints come back, and betting cannot be switched on again this game. The BET RESULTS screen shows every bet, won or lost, and your chips. The game is paused while it is up, and while the BET panel is open, until you click Continue.',
+    'Whole words only. A word spelled entirely right pays double its bet back and is solved. Anything less is a loss: the bet is gone, and every letter in that word goes back to the tray.',
     'Chips can go below zero. Each lost bet counts as one miss for the Miss limit and Hit rate floor, however many boxes were wrong.' ] },
   { title: 'HUNT', lines: [
     'Hunt is a switch in the GAME panel of the start screen. While it is on, a small crosshair shows beside it and in the bottom row of the game.',
@@ -3272,7 +3392,7 @@ const RULES = [
     'A hunted word is not a miss. The huntress pops up, and the letter goes back to the tray, because the box still wants its own word.',
     'Each word can be hunted once a game. Every 2 hunted words in a game earn 1 chip, paid when your next game starts. One left over is not paid.',
     'Real words come from the dictionary built into the game, plus the word list you are playing. Bet words cannot be hunted.',
-    'Missing a real word? MY WORDS on the setup screen, or the book icon in the bottom row while hunting, lets you type it in. Save it in this browser (Reset all erases it), or download a dictionary with your words in it.',
+    'Missing a real word? MY WORDS on the setup screen, or the book icon in the bottom row while hunting (shown once betting is over), lets you type it in. Save it in this browser (Reset all erases it), or download a dictionary with your words in it.',
     'PERF shows the words you have hunted. Game Over shows how many could have been hunted, and the WORDS page marks hunted words in amber.',
     'Each word that counts also sends a burning half chip into CHIPS. It is paid when your next game starts. Every hunt also gets a pink skull (see MARKS AND READOUTS).' ] },
   { title: 'ON THE SCREEN', lines: [
