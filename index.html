@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Word Gamble</title>
+<title>Word Game</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
 canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
@@ -3119,7 +3119,8 @@ const RULES = [
     'Locked letters cannot be moved.' ] },
   { title: 'GAME OPTIONS', lines: [
     'Difficulty: Easy picks 3 and 4 letter words, Medium 5 and 6, Hard 7 to 9.',
-    'Word length: switch any lengths from 3 to 9 on or off and mix them. A mix that is not Easy, Medium or Hard is Custom, with its own best score.',
+    'Word length: click one length to play only that length (3 = a game of 3-letter words). Click more to add them, and click a lit one to take it out, so you can mix any lengths from 3 to 9.',
+    'Choosing Easy, Medium or Hard lights its lengths; the next length you click starts a fresh pick. Any mix that is not Easy, Medium or Hard is Custom, with its own best score. The top of the screen shows the mix, for example CUSTOM 3·5·7.',
     'Word boxes: how many words are on each board, from 1 to 12.',
     'Timer and Time limit: play against the clock. When it reaches zero, the game is over.',
     'Hints: move the pointer over a word and one of its letters shows in its box for 20 seconds, then fades away over 10 seconds. It only shows while that box is empty. Once it has gone, hover again to bring it back.',
