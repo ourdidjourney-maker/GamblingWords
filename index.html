@@ -69,7 +69,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
      #Perf     personal progress: saved in this browser, PERF panel, encouraging lines
    ---------------------------------------------------------------------
    PLACEHOLDER RULES (Mike: "we'll worry about game rules later"):
-     - Score per word = word length x 10 x level multiplier (Easy 1, Medium 2, Hard 3).
+     - Score per word = word length x 10 x its length's multiplier (3-4 letters x1, 5-6 x2, 7-9 x3). #Lengths: any mix of 3-9
      - Clearing the whole board deals a new board; score keeps adding up.
      - Untimed games end with the End Game button.
      - Timed games end when the clock hits zero.
@@ -109,8 +109,13 @@ const GLOW_MS = 4000;                // a locked-in letter cools from red hot to
 const HINT_LIT_MS = 20000;           // hovered word's hint letter stays fully lit this long
 const HINT_FADE_MS = 10000;          // then fades out over this long (30 s total)
 const LEVELS = ['easy', 'medium', 'hard'];
-const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard', custom: 'Custom' };
 const MULT = { easy: 1, medium: 2, hard: 3 };
+// #Lengths: word lengths a player can mix (3 to 9 letters). Easy / Medium / Hard are presets; any other mix is 'custom'.
+const LENGTHS = [3, 4, 5, 6, 7, 8, 9], PRESET_LENGTHS = { easy: [3, 4], medium: [5, 6], hard: [7, 8, 9] };
+// #Lengths | uses: nothing | used by: checkBox (score), wordPool
+// The level a word of n letters belongs to: 3-4 Easy, 5-6 Medium, 7-9 Hard (its score multiplier comes from this).
+function lengthLevel(n) { return n <= 4 ? 'easy' : n <= 6 ? 'medium' : 'hard'; }
 const BOX_AREA = { x: 110, y: 176, w: 1700, h: 464 };   // starts below the stopwatch display; 30 px in each side leaves room for the white skull columns
 const WATCH = { x: W / 2 - 170, y: 124, w: 340, h: 46 };   // #Stopwatch display, centred under the score strip
 const BOX_CELL_MAX = 128;             // #Layout: biggest a letter box can get (few or short words); boxes shrink to fit more words
@@ -127,24 +132,43 @@ const flat = document.getElementById('flat');
 const notice = document.getElementById('notice');
 const picker = document.getElementById('picker');
 
-const settings = { level: 'easy', boxes: 8, timed: false, time: 120, hints: true, freeLetter: true, betting: false, hunt: false, loan: false, sound: true, volume: 3,
+const settings = { level: 'easy', lengths: [3, 4], freshPick: true, boxes: 8,   // #Lengths: freshPick = the next length clicked is picked on its own
+    // #Lengths: level follows lengths (a preset name, or 'custom')
+  timed: false, time: 120, hints: true, freeLetter: true, betting: false, hunt: false, loan: false, sound: true, volume: 3,
   missLimit: 0, rateFloor: 0, wordClock: 0, fadeTray: false, orderLock: false, suicide: false, jumble: false };   // restrictors: 0 / false = Off
 const SUICIDE_COST = 1;               // Suicide restrictor: chips taken for every miss
 const FADE_TRAY_MS = 10000;          // Fading tray: letters go blank this long after a board is dealt
 const STATUS = { x: 730, y: 978, w: 580, h: 58 };   // restrictor status window during play (layoutPlay narrows it in Betting mode)
 const RATIO = { x: 80, y: 978, w: 620, h: 58 };     // hits/misses window during play (layoutPlay narrows it in Betting mode)
-const CHIPS = { x: 870, y: 978, w: 200, h: 58 };   // 70 px left of where it was: room for the #Pointer LED icon in the bottom row
+const CHIPS = { x: 804, y: 978, w: 200, h: 58 };   // 70 px left of where it was: room for the #Pointer LED icon in the bottom row
 const HUNT_ICON = { x: 0, y: 1007, r: 15 };   // #Hunt: crosshair in the bottom row while Hunt is on (layoutPlay centres it in the gap after CHIPS)
 // #Effects: each one can be switched off in the EFFECTS panel to lighten the load on the computer
 const FX_LIST = [['show', 'Marquee light show'], ['flare', 'Lens flare'], ['dirt', 'Lens dust'], ['held', 'Held letter light'],
   ['hot', 'Red-hot glow'], ['settle', 'Coin-drop settle'], ['chips', 'Flying chips'], ['reels', 'Slot-machine reels'], ['frowns', 'Frowny reels'], ['hover', 'Hover reels'], ['showgirl', 'Showgirl pop-up'], ['huntress', 'Huntress pop-up'], ['skulls', 'Skulls'], ['jumble', 'Jumble flight'], ['threeD', '3D look']];
 let fxOpen = false;                  // #Effects panel open over the setup screen
+let dictOpen = false;                 // #MyWords panel open over the setup screen (during play: game.dictOpen)
 let resetOpen = false;               // #Reset: the 'Reset everything?' panel is open over the setup screen
 let glLost = false;                  // the 3D view failed or stopped: the 3D look cannot be switched back on
 const BOTTOM_ROW = { x: 70, y: 968, w: 1780, h: 80 };   // #Render: the whole bottom row during play (windows + buttons)    // #Bet chips window (Betting mode only)
 const BUY_COST = 10, BET_WIN = 5, WRONG_COST = 2, BET_LOSS = 5;   // #Bet: chips to buy a letter, paid per won bet word, lost per wrong bet letter, lost per lost bet word
 
 const words = { name: '', easy: [], medium: [], hard: [] };
+let poolCache = null;
+// #Lengths | uses: words, settings.lengths | used by: dealBoard, startGame, layoutSetup, drawReport
+// Every word in the list in use whose length is one of the lengths picked (all levels together, no repeats).
+function wordPool() {
+  const key = settings.lengths.join(',');
+  if (poolCache && poolCache.key === key && poolCache.e === words.easy && poolCache.m === words.medium && poolCache.h === words.hard) return poolCache.list;
+  const want = new Set(settings.lengths), list = [...new Set([...words.easy, ...words.medium, ...words.hard])].filter(w => want.has(w.length));
+  poolCache = { key, e: words.easy, m: words.medium, h: words.hard, list };
+  return list;
+}
+// #Lengths | uses: settings, PRESET_LENGTHS, LEVELS | used by: setup level buttons, length buttons
+// Sets the lengths picked; the level becomes the preset they match (Easy / Medium / Hard) or 'custom'.
+function setLengths(arr) {
+  settings.lengths = [...new Set(arr)].sort((a, b) => a - b);
+  settings.level = LEVELS.find(L => PRESET_LENGTHS[L].join(',') === settings.lengths.join(',')) || 'custom';
+}
 const game = { screen: 'setup', boxes: [], tiles: [], score: 0, board: 0, spelled: 0,
   endAt: 0, shownSec: -1, over: null, used: new Set() };
 let lay = { boxRects: [], cells: [], cell: 0, slots: [] };
@@ -784,7 +808,7 @@ function drawMarquee(T) {
   let s;
   if (game.screen === 'setup') s = 'SET UP YOUR GAME';
   else {
-    s = `Score ${game.score}   ·   ${LEVEL_NAME[settings.level]} ×${MULT[settings.level]}   ·   Board ${game.board}`;
+    s = `Score ${game.score}   ·   ${settings.level === 'custom' ? 'Custom ' + settings.lengths.join('\u00b7') : LEVEL_NAME[settings.level] + ' \u00d7' + MULT[settings.level]}   ·   Board ${game.board}`;   // #Lengths
     if (settings.timed) {
       const sec = Math.max(0, game.shownSec);
       s += `   ·   Time ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -794,7 +818,7 @@ function drawMarquee(T) {
 }
 // #Draw | uses: bevelRect, brass, textAll, font, PAL | used by: drawSetup, drawScene, drawOver, drawPerf
 // Deco buttons: black lacquer with a brass rim and brass lettering; selected = solid brass, black lettering.
-function drawButton(T, b) { drawButtonBody(T, b); if (b.icon === 'led') drawLedIcon(T, b); }   // #Pointer: icon buttons
+function drawButton(T, b) { drawButtonBody(T, b); if (b.icon === 'led') drawLedIcon(T, b); else if (b.icon === 'book') drawBookIcon(T, b); }   // #Pointer: icon buttons
 function drawButtonBody(T, b) {
   const lbl = b.label.toUpperCase(), cx = b.x + b.w / 2, cy = b.y + b.h / 2 + 2;
   const fs = Math.min(28, b.h * 0.42);
@@ -833,12 +857,12 @@ function drawPanel(T, x, y, w, h, title) {
 function drawSetup(T) {
   drawPanel(T, 110, 150, 1100, 495, 'GAME');
   drawPanel(T, 1230, 150, 620, 495, 'RESTRICTORS');
-  const f = font(28, true), f2 = font(26, true), c = PAL.brassText, ry = k => 166 + 60 * k + 26;   // GAME rows 60 apart
+  const f = font(28, true), f2 = font(26, true), c = PAL.brassText, ry = k => 166 + 52 * k + 23;   // GAME rows 52 apart
   const rry = k => 166 + 60 * k + 26;                                                                // RESTRICTORS rows 60 apart (7 switches)
   ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK', 'SUICIDE', 'JUMBLE'].forEach((t, k) => textAll(T, t, 1255, rry(k), f2, c, null, 'left', 2));
-  ['DIFFICULTY', 'WORD BOXES', 'TIMER', 'TIME LIMIT', 'HINTS', 'FREE LETTER', 'BETTING', 'HUNT'].forEach((t, k) => textAll(T, t, 150, ry(k), f, c, null, 'left', 3));
-  if (settings.hunt) drawCrosshair(T, 290, ry(7), 17);   // #Hunt: small crosshair beside HUNT while it is on
-  const over = rulesPage >= 0 || wordsPage >= 0 || fxOpen || resetOpen;   // a panel covers the setup screen
+  ['DIFFICULTY', 'WORD LENGTH', 'WORD BOXES', 'TIMER', 'TIME LIMIT', 'HINTS', 'FREE LETTER', 'BETTING', 'HUNT'].forEach((t, k) => textAll(T, t, 150, ry(k), f, c, null, 'left', 3));
+  if (settings.hunt) drawCrosshair(T, 290, ry(8), 17);   // #Hunt: small crosshair beside HUNT while it is on
+  const over = rulesPage >= 0 || wordsPage >= 0 || fxOpen || resetOpen || dictOpen;   // a panel covers the setup screen
   if (!over) for (const b of ui.buttons) drawButton(T, b);
   drawReport(T);
   if (!over) textAll(T, 'SOUND', 860, TRAY.y + TRAY.h - 48, font(26, true), PAL.brassText, null, 'left', 3);
@@ -846,6 +870,7 @@ function drawSetup(T) {
   if (rulesPage >= 0) drawRules(T);
   if (wordsPage >= 0) drawWordsPanel(T);
   if (fxOpen) drawFx(T);
+  if (dictOpen) drawDict(T);
   if (resetOpen) drawReset(T);
 }
 // #Hunt #Draw | uses: gray | used by: drawSetup, drawRatio
@@ -865,8 +890,8 @@ function drawCrosshair(T, x, y, r) {
 // The import report lives in the tray window of the setup screen.
 function drawReport(T) {
   const lines = importLines.slice(0, 8);
-  const n = words[settings.level].length, L = LEVEL_NAME[settings.level];
-  if (n === 0) lines.push({ k: 'bad', t: `There are no ${L} words in this list. Pick another level or load a different list.` });
+  const n = wordPool().length, L = `${settings.lengths.join(', ')}-letter`;   // #Lengths
+  if (n === 0) lines.push({ k: 'bad', t: `There are no ${L} words in this list. Pick other lengths or load a different list.` });
   else if (n < settings.boxes) lines.push({ k: 'warn', t: `This list only has ${n} ${L} ${n === 1 ? 'word' : 'words'}, so the board will have ${n} ${n === 1 ? 'box' : 'boxes'}.` });
   const col = { ok: PAL.cream, warn: PAL.amber, bad: PAL.bad };
   lines.forEach((ln, i) => textAll(T, ln.t, TRAY.x + 36, TRAY.y + 40 + i * 28, font(22), col[ln.k] || col.ok, null, 'left'));
@@ -1124,7 +1149,7 @@ function drawScene(T, cabinetDone) {
   drawFire(T, 'flame');                  // #Hunt: flames over them
   drawPointerLed(T);                     // #Pointer LED beside the mouse
   drawShowgirl(T);                       // #Showgirl window, above the board, under the panels
-  if (game.perfOpen) { if (game.loanOpen) drawLoan(T); else if (game.fxOpen) drawFx(T); else drawPerf(T); }
+  if (game.perfOpen) { if (game.loanOpen) drawLoan(T); else if (game.dictOpen) drawDict(T); else if (game.fxOpen) drawFx(T); else drawPerf(T); }
   if (game.over) drawOver(T);
 }
 
@@ -1132,6 +1157,7 @@ function drawScene(T, cabinetDone) {
 // #Layout #Setup | uses: settings (level, boxes, timed, time, hints, freeLetter, betting, hunt, loan, sound, volume, missLimit, rateFloor, wordClock, fadeTray, orderLock, suicide, jumble), rulesPage, RULES, wordsPage, wordsPages, store.solved, words, ui, startGame, picker | used by: startup, setup actions, toMenu, importText
 function layoutSetup() {
   const B = [];
+  if (dictOpen) { ui.buttons = dictButtons(() => { dictOpen = false; layoutSetup(); markAll(); }); return; }   // #MyWords panel open
   if (fxOpen) { ui.buttons = fxButtons(() => { fxOpen = false; layoutSetup(); markAll(); }); return; }   // #Effects panel open
   if (resetOpen) { ui.buttons = [                                    // #Reset panel open: only its own buttons
     { x: 600, y: 800, w: 340, h: 70, label: 'Erase everything', act: resetEverything },
@@ -1149,25 +1175,34 @@ function layoutSetup() {
     B.push({ x: 1100, y: 850, w: 220, h: 64, label: 'Close', sel: true, act: () => { rulesPage = -1; layoutSetup(); markAll(); } });
     ui.buttons = B; return;
   }
-  const Y = k => 166 + 60 * k, H = 52;                              // GAME rows 60 apart, buttons 52 tall (8 rows incl. HUNT)
+  const Y = k => 166 + 52 * k, H = 46;                              // GAME rows 52 apart, buttons 46 tall (9 rows incl. WORD LENGTH, HUNT)
   const RY = k => 166 + 60 * k, RH = 52;                            // RESTRICTORS rows 60 apart, buttons 52 tall (7 switches + Load/Start)
   const onOff = (key, y, x0, w, h = H) => {
     B.push({ x: x0, y, w, h, label: 'On', sel: settings[key], act: () => { settings[key] = true; layoutSetup(); markAll(); } });
     B.push({ x: x0 + w + 15, y, w, h, label: 'Off', sel: !settings[key], act: () => { settings[key] = false; layoutSetup(); markAll(); } }); };
   LEVELS.forEach((L, i) => B.push({ x: 620 + i * 195, y: Y(0), w: 180, h: H, label: LEVEL_NAME[L], sel: settings.level === L,
-    act: () => { settings.level = L; layoutSetup(); markAll(); } }));
-  B.push({ x: 620, y: Y(1), w: 70, h: H, label: '\u2212', act: () => { settings.boxes = Math.max(1, settings.boxes - 1); layoutSetup(); markAll(); } });
-  B.push({ x: 705, y: Y(1), w: 170, h: H, label: String(settings.boxes), kind: 'val' });
-  B.push({ x: 890, y: Y(1), w: 70, h: H, label: '+', act: () => { settings.boxes = Math.min(12, settings.boxes + 1); layoutSetup(); markAll(); } });
-  onOff('timed', Y(2), 620, 200);
+    act: () => { setLengths(PRESET_LENGTHS[L]); settings.freshPick = true; layoutSetup(); markAll(); } }));   // #Lengths: a level is a preset of lengths
+  // #Lengths: right after a level is chosen, the first length clicked is picked on its own (click 3 = a game of 3s);
+  // after that, clicks add or remove lengths to make any mix. The last length left stays on (and looks on).
+  LENGTHS.forEach((n, i) => { const on = settings.lengths.includes(n);
+    B.push({ x: 620 + i * 80, y: Y(1), w: 70, h: H, label: String(n), sel: on,
+      act: () => {
+        if (settings.freshPick) setLengths([n]);
+        else if (on && settings.lengths.length === 1) return;                       // keep at least one
+        else setLengths(on ? settings.lengths.filter(x => x !== n) : settings.lengths.concat(n));
+        settings.freshPick = false; layoutSetup(); markAll(); } }); });
+  B.push({ x: 620, y: Y(2), w: 70, h: H, label: '\u2212', act: () => { settings.boxes = Math.max(1, settings.boxes - 1); layoutSetup(); markAll(); } });
+  B.push({ x: 705, y: Y(2), w: 170, h: H, label: String(settings.boxes), kind: 'val' });
+  B.push({ x: 890, y: Y(2), w: 70, h: H, label: '+', act: () => { settings.boxes = Math.min(12, settings.boxes + 1); layoutSetup(); markAll(); } });
+  onOff('timed', Y(3), 620, 200);
   const t = settings.time, off = !settings.timed;
-  B.push({ x: 620, y: Y(3), w: 70, h: H, label: '\u2212', dis: off, act: () => { settings.time = Math.max(30, settings.time - 30); layoutSetup(); markAll(); } });
-  B.push({ x: 705, y: Y(3), w: 170, h: H, label: `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, kind: 'val', dis: off });
-  B.push({ x: 890, y: Y(3), w: 70, h: H, label: '+', dis: off, act: () => { settings.time = Math.min(600, settings.time + 30); layoutSetup(); markAll(); } });
-  onOff('hints', Y(4), 620, 200);
-  onOff('freeLetter', Y(5), 620, 200);
-  onOff('betting', Y(6), 620, 200);
-  onOff('hunt', Y(7), 620, 200);          // #Hunt mode
+  B.push({ x: 620, y: Y(4), w: 70, h: H, label: '\u2212', dis: off, act: () => { settings.time = Math.max(30, settings.time - 30); layoutSetup(); markAll(); } });
+  B.push({ x: 705, y: Y(4), w: 170, h: H, label: `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, kind: 'val', dis: off });
+  B.push({ x: 890, y: Y(4), w: 70, h: H, label: '+', dis: off, act: () => { settings.time = Math.min(600, settings.time + 30); layoutSetup(); markAll(); } });
+  onOff('hints', Y(5), 620, 200);
+  onOff('freeLetter', Y(6), 620, 200);
+  onOff('betting', Y(7), 620, 200);
+  onOff('hunt', Y(8), 620, 200);          // #Hunt mode
   // restrictors: each its own control; stepping below the lowest value turns it Off
   const step = (key, lo, hi, d, y, fmt) => { B.push({ x: 1545, y, w: 60, h: RH, label: '\u2212',
       act: () => { const v = settings[key]; settings[key] = v === 0 ? 0 : (v - d < lo ? 0 : v - d); layoutSetup(); markAll(); } });
@@ -1182,7 +1217,7 @@ function layoutSetup() {
   onOff('suicide', RY(5), 1545, 135, RH);      // RESTRICTORS panel only
   onOff('jumble', RY(6), 1545, 135, RH);       // #Jumble: every right letter scatters the tray
   B.push({ x: 1255, y: RY(7), w: 300, h: H, label: 'Load word list', act: () => { picker.value = ''; picker.click(); } });
-  B.push({ x: 1570, y: RY(7), w: 260, h: H, label: 'Start', sel: true, dis: words[settings.level].length === 0, act: startGame });
+  B.push({ x: 1570, y: RY(7), w: 260, h: H, label: 'Start', sel: true, dis: wordPool().length === 0, act: startGame });
   const ly = TRAY.y + TRAY.h - 140;         // #Loan switch, above the sound row
   B.push({ x: 1000, y: ly, w: 110, h: 56, label: 'On', sel: settings.loan, act: () => { settings.loan = true; layoutSetup(); markAll(); } });
   B.push({ x: 1120, y: ly, w: 110, h: 56, label: 'Off', sel: !settings.loan, act: () => { settings.loan = false; layoutSetup(); markAll(); } });
@@ -1194,6 +1229,7 @@ function layoutSetup() {
   B.push({ x: 1428, y: sy, w: 56, h: 56, label: '+', dis: !settings.sound, act: () => { settings.volume = Math.min(5, settings.volume + 1); setVolume(); layoutSetup(); markAll(); } });
   B.push({ x: 1435, y: TRAY.y + TRAY.h - 140, w: 175, h: 56, label: `Words ${Object.keys(store.solved).length}`,   // #WordsPanel: count on the button
     act: () => { wordsPage = 0; layoutSetup(); markAll(); } });
+  B.push({ x: 1250, y: TRAY.y + TRAY.h - 204, w: 175, h: 56, label: 'My words', act: () => { dictOpen = true; dict.msg = null; layoutSetup(); markAll(); } });   // #MyWords
   B.push({ x: 1250, y: TRAY.y + TRAY.h - 140, w: 175, h: 56, label: 'Effects', act: () => { fxOpen = true; layoutSetup(); markAll(); } });   // #Effects
   B.push({ x: 1620, y: TRAY.y + TRAY.h - 140, w: 190, h: 56, label: 'Rules', act: () => { rulesPage = 0; layoutSetup(); markAll(); } });
   B.push({ x: 1494, y: sy, w: 116, h: 56, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
@@ -1203,16 +1239,19 @@ function layoutSetup() {
 // #Layout #Game #Perf #Bet #Loan | uses: settings (incl. loan), HUNT_ICON, CHIPS, game.perfOpen, game.loanOpen, game.chips, game.betPhase, RATIO, STATUS, BUY_COST, buyLetter, endBetPhase, endGame, openPerf, closePerf, openLoan, loanButtons | used by: startGame, frame (new board), openPerf, closePerf, onUp, toggleBet, buyLetter, endBetPhase
 function layoutPlay() {
   if (game.perfOpen && game.loanOpen) { ui.buttons = loanButtons(); return; }   // #Loan panel open
+  if (game.perfOpen && game.dictOpen) { ui.buttons = dictButtons(() => { game.dictOpen = false; closePerf(); }); return; }   // #MyWords panel open
   if (game.perfOpen && game.fxOpen) { ui.buttons = fxButtons(() => { game.fxOpen = false; closePerf(); }); return; }   // #Effects panel open
   if (game.perfOpen) { ui.buttons = [{ x: 640, y: 850, w: 300, h: 70, label: 'Close', sel: true, act: closePerf },
     { x: 980, y: 850, w: 300, h: 70, label: 'Effects', act: () => { game.fxOpen = true; layoutPlay(); markAll(); } }]; return; }
   // every game: Hits/Misses, status, CHIPS, BUY LETTER; Betting adds the BETTING switch (lit during the phase, dim after the reveal);
   // LOAN (when switched on at setup) takes a slice of the status window
-  Object.assign(RATIO, { x: 80, w: 400 }); Object.assign(STATUS, { x: 495, w: settings.loan ? 230 : 360 });   // status text shrinks / wraps to fit
+  Object.assign(RATIO, { x: 80, w: 334 }); Object.assign(STATUS, { x: 429, w: settings.loan ? 230 : 360 });   // status text shrinks / wraps to fit
   const B = [];
-  if (settings.loan) B.push({ x: 738, y: 982, w: 122, h: 50, label: 'Loan', act: openLoan });
+  if (settings.loan) B.push({ x: 672, y: 982, w: 122, h: 50, label: 'Loan', act: openLoan });
   // right-hand buttons, packed right to left from the window edge (10 px apart)
-  const R = [{ w: 150, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter }];
+  const R = [];
+  if (settings.hunt) R.push({ w: 56, label: '', icon: 'book', act: openDict });   // #MyWords: next to the Hunt crosshair
+  R.push({ w: 150, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter });
   if (settings.betting) R.push({ w: 130, label: 'Betting', sel: game.betPhase, dis: !game.betPhase, act: endBetPhase });
   R.push({ w: 56, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
   R.push({ w: 100, label: 'Watch', sel: store.watchShown, act: toggleWatch });   // #Stopwatch: show / hide (the clock keeps running)
@@ -1495,7 +1534,7 @@ function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.fl
 // #Game | uses: words, settings, game, shuffle, layoutBoard, gameNow | used by: startGame, frame (board cleared)
 function dealBoard() {
   if (game.hunt && game.boxes.length) for (const w of huntBoardWords()) game.hunt.prior.add(w);   // #Hunt: the last board's possible words
-  const list = words[settings.level];
+  const list = wordPool();                // #Lengths: the lengths picked
   const n = Math.min(settings.boxes, list.length);
   let pool = list.filter(w => !game.used.has(w));
   if (pool.length < n) { game.used.clear(); pool = list.slice(); }
@@ -1520,7 +1559,7 @@ function dealBoard() {
 // #Game #Hunt | uses: words, settings, game, newPerf, store.chips, store.owed, store.huntPending, saveChips, LOAN_RATE, LOAN_MIN_INTEREST, saveStore, storeOK, dealBoard, layoutPlay, markAll | used by: Start button, Play Again
 function startGame() {
   stopShowgirl();
-  if (words[settings.level].length === 0) return;
+  if (wordPool().length === 0) return;
   Object.assign(game, { screen: 'play', score: 0, board: 0, spelled: 0, over: null, used: new Set(), shownSec: settings.time,
     perf: newPerf(), perfOpen: false, chips: store.chips || 0, betMsg: '', betPhase: settings.betting,
     boxes: [], skulls: [], wordSkulls: [], counterFire: {}, hunt: { found: [], prior: new Set(), finds: 0 } });   // #Hunt: words hunted this game, possible words of boards already played   // chips come from the saved bank; #Bet: one-time opening phase
@@ -1532,7 +1571,7 @@ function startGame() {
     game.betMsg += `   \u00b7   Hunt payout: +${add}`;
     console.log(`[WordGame] Hunt payout: +${add} chips from last game's hunted words; chips now ${game.chips}`);
   }
-  game.loanOpen = false; game.fxOpen = false;
+  game.loanOpen = false; game.fxOpen = false; game.dictOpen = false;
   game.watch = { boardStart: null, boardEnd: null, gameStart: null, stopAt: null, best: null, boards: 0, gameMs: null, shown: -1 };   // #Stopwatch
   if (store.owed > 0) {                                  // #Loan: still owed from an earlier game -> interest
     const add = Math.max(LOAN_MIN_INTEREST, Math.ceil(store.owed * LOAN_RATE));
@@ -1553,7 +1592,7 @@ function checkBox(b) {
   if (bx.done || bx.bet || bx.cells.some(id => id == null)) return;   // bet words are decided by Settle
   if (bx.cells.map(id => game.tiles[id].ch).join('') !== bx.word) return;
   bx.done = true; bx.reelAt = performance.now(); markDirty(MARQUEE);   // #Reels start; score shows at once
-  game.score += bx.word.length * 10 * MULT[settings.level];
+  game.score += bx.word.length * 10 * MULT[lengthLevel(bx.word.length)];   // #Lengths: each word by its own length
   game.spelled++;
   startShow('word');
   startShowgirl();                        // #Showgirl: pops up over the tray and claps (restarts if already up)
@@ -2135,7 +2174,7 @@ let huntListArrays = null, huntListSet = new Set();
 // #Hunt | uses: HUNT_SET, words | used by: huntWordFor, huntPossibleList
 // A real word: in the built-in dictionary, or in the word list in use (a loaded list's words count too).
 function huntIsWord(w) {
-  if (HUNT_SET.has(w)) return true;
+  if (HUNT_SET.has(w) || store.myWords.includes(w)) return true;   // #MyWords: words the player added count too
   if (!huntListArrays || huntListArrays[0] !== words.easy || huntListArrays[1] !== words.medium || huntListArrays[2] !== words.hard) {
     huntListArrays = [words.easy, words.medium, words.hard];
     huntListSet = new Set([...words.easy, ...words.medium, ...words.hard]);
@@ -2709,12 +2748,96 @@ function toggleLed() {
   markAll();
 }
 
+// --------------------------------------------------------------- #MyWords (add real words the dictionary is missing)
+// A panel (setup screen: My words; during play with Hunt on: the book icon) where the player types a word.
+// Save in this browser: kept for every game after (Hunt accepts it); Reset all erases it.
+// Download dictionary: a word-list file of the list in use plus every saved word, to keep or load with Load word list.
+const dict = { text: '', msg: null };
+// #MyWords | uses: drag, game, layoutPlay, markAll | used by: book icon (play)
+function openDict() { if (drag) return; game.perfOpen = true; game.dictOpen = true; game.perf.pauseAt = performance.now(); dict.msg = null; layoutPlay(); markAll(); }
+// #MyWords | uses: dictOpen, game | used by: onDictKey
+function dictShown() { return dictOpen || (game.screen === 'play' && game.perfOpen && game.dictOpen); }
+// #MyWords #Input | uses: dict, dictShown, saveMyWord, closeDict | used by: window keydown
+// Letters type the word, Backspace deletes, Enter saves it, Escape closes the panel.
+function onDictKey(e) {
+  if (!dictShown()) return;
+  if (/^[a-zA-Z]$/.test(e.key)) { if (dict.text.length < 9) dict.text += e.key.toLowerCase(); dict.msg = null; }
+  else if (e.key === 'Backspace') { dict.text = dict.text.slice(0, -1); dict.msg = null; }
+  else if (e.key === 'Enter') saveMyWord();
+  else if (e.key === 'Escape') closeDict();
+  else return;
+  e.preventDefault(); markAll();
+}
+// #MyWords | uses: dictOpen, game, closePerf, layoutSetup, markAll | used by: onDictKey, Close button
+function closeDict() { if (dictOpen) { dictOpen = false; layoutSetup(); markAll(); } else { game.dictOpen = false; closePerf(); } }
+// #MyWords | uses: dict, store.myWords, HUNT_SET, huntIsWord, saveStore | used by: Save button, Enter
+function saveMyWord() {
+  const w = dict.text;
+  if (w.length < 3) { dict.msg = { k: 'bad', t: 'Type a word of 3 to 9 letters first.' }; return markAll(); }
+  if (huntIsWord(w)) { dict.msg = { k: 'warn', t: `${w.toUpperCase()} is already a word the game knows.` }; return markAll(); }
+  store.myWords.push(w); saveStore();
+  dict.msg = { k: 'ok', t: `${w.toUpperCase()} saved in this browser. Hunt counts it from now on.` }; dict.text = '';
+  console.log(`[WordGame] My words: added "${w}" (${store.myWords.length} saved in this browser)`);
+  markAll();
+}
+// #MyWords | uses: words, store.myWords, lengthLevel, dict | used by: Download button
+// A word-list file of the list in use plus every saved word, each placed by its length (3-4 Easy, 5-6 Medium, 7-9 Hard).
+function downloadDict() {
+  const out = { easy: [...words.easy], medium: [...words.medium], hard: [...words.hard] }, have = new Set([...out.easy, ...out.medium, ...out.hard]);
+  let added = 0;
+  for (const w of store.myWords) if (!have.has(w)) { out[lengthLevel(w.length)].push(w); have.add(w); added++; }
+  const data = { name: (words.name || 'Word list') + ' + my words', version: 1, words: out };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  a.download = 'my-dictionary.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  dict.msg = { k: 'ok', t: `Downloaded my-dictionary.json: ${have.size} words, ${added} of them yours. Load it with Load word list.` };
+  console.log(`[WordGame] My words: downloaded my-dictionary.json (${have.size} words, ${added} added)`);
+  markAll();
+}
+// #MyWords #Layout | uses: dict, saveMyWord, downloadDict, picker | used by: layoutSetup, layoutPlay
+function dictButtons(close) {
+  return [
+    { x: 560, y: 520, w: 390, h: 64, label: 'Save in this browser', sel: true, act: saveMyWord },
+    { x: 970, y: 520, w: 390, h: 64, label: 'Download dictionary', act: downloadDict },
+    { x: 560, y: 600, w: 390, h: 60, label: 'Load word list', act: () => { picker.value = ''; picker.click(); } },
+    { x: 970, y: 600, w: 390, h: 60, label: 'Clear', act: () => { dict.text = ''; dict.msg = null; markAll(); } },
+    { x: 810, y: 830, w: 300, h: 64, label: 'Close', act: close }];
+}
+// #MyWords #Draw | uses: dict, store.myWords, drawFrame, textAll, wrapText, font, PAL, drawButton, ui.buttons | used by: drawSetup, drawScene
+function drawDict(T) {
+  T.col.fillStyle = 'rgba(0,0,0,0.65)'; T.col.fillRect(0, 0, W, H);
+  drawFrame(T, 520, 200, 880, 720);
+  textAll(T, 'MY WORDS', W / 2, 262, font(42, true), PAL.brassText, null, 'center', 5);
+  textAll(T, 'Missing a real word? Type it, then save it.', W / 2, 312, font(22), PAL.soft, null);
+  drawFrame(T, 660, 345, 600, 80);
+  textAll(T, dict.text.toUpperCase() + '_', W / 2, 388, font(40, true), PAL.cream, null, 'center', 6);
+  const m = dict.msg, col = { ok: PAL.good, warn: PAL.amber, bad: PAL.bad };
+  textAll(T, m ? m.t : 'Letters only, 3 to 9 of them. Enter saves, Backspace deletes.', W / 2, 470, font(22), m ? col[m.k] : PAL.soft, null);
+  const n = store.myWords.length;
+  textAll(T, n ? `Your words (${n}):` : 'No words saved yet.', W / 2, 700, font(22, true), PAL.brassText, null);
+  if (n) wrapText(T, store.myWords.slice(-40).map(w => w.toUpperCase()).join('  '), 820, font(20)).slice(0, 3)
+    .forEach((ln, i) => textAll(T, ln, W / 2, 735 + i * 28, font(20), PAL.cream, null));
+  for (const b of ui.buttons) drawButton(T, b);
+}
+// #MyWords #Draw | uses: gray, mrStyle | used by: drawButton (icon 'book')
+// The book icon: two cream pages, open, with a brass spine.
+function drawBookIcon(T, b) {
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2 + 1, w = Math.min(b.w, b.h) * 0.36, h = w * 0.78;
+  for (const [k, page, spine] of [['col', '#efe6d2', '#a8873e'], ['hgt', gray(0.92), gray(0.9)], ['mr', mrStyle(0, 0.5), mrStyle(1, 0.3)]]) {
+    const c = T[k];
+    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(cx, cy - h * 0.8); c.quadraticCurveTo(cx + s * w * 0.5, cy - h * 1.05, cx + s * w, cy - h * 0.85);
+      c.lineTo(cx + s * w, cy + h * 0.85); c.quadraticCurveTo(cx + s * w * 0.5, cy + h * 0.65, cx, cy + h * 0.9); c.closePath(); c.fillStyle = page; c.fill(); }
+    c.fillStyle = spine; c.fillRect(cx - 1.5, cy - h * 0.8, 3, h * 1.7);
+    if (k === 'col') { c.fillStyle = 'rgba(60,50,30,0.55)'; for (const s of [-1, 1]) for (let i = 0; i < 3; i++) c.fillRect(cx + s * w * 0.25 - (s < 0 ? w * 0.6 : 0), cy - h * 0.35 + i * h * 0.35, w * 0.6, 1.5); }
+  }
+}
+
 // --------------------------------------------------------------- #Reset (setup screen: erase all saved progress, after asking)
 // #Reset | uses: store, blankStore, saveStore, fx, setView, gl, glLost, resetOpen, layoutSetup, markAll | used by: 'Erase everything' button
 // Puts every saved value back to a fresh start (same as a first visit) and says in the console what was erased.
 function resetEverything() {
   const was = { games: store.games, hits: store.hits, misses: store.misses, wordsSolved: Object.keys(store.solved).length,
-    chips: store.chips, owed: store.owed, hunted: store.hunted, huntPending: store.huntPending, boardRecords: Object.keys(store.boardTimes).length, timePlayedMs: store.timePlayed, effectsOff: Object.keys(fx).filter(k => !fx[k]) };
+    chips: store.chips, owed: store.owed, myWords: store.myWords.slice(), hunted: store.hunted, huntPending: store.huntPending, boardRecords: Object.keys(store.boardTimes).length, timePlayedMs: store.timePlayed, effectsOff: Object.keys(fx).filter(k => !fx[k]) };
   const fresh = blankStore();
   for (const k of Object.keys(store)) delete store[k];
   Object.assign(store, fresh);
@@ -2732,8 +2855,10 @@ function drawReset(T) {
   textAll(T, 'RESET EVERYTHING?', W / 2, 295, font(42, true), PAL.brassText, null, 'center', 5);
   textAll(T, 'This erases everything the game has saved in this browser:', W / 2, 370, font(24), PAL.cream, null);
   ['Hits, misses, games played, best scores and streaks', 'Every word you have solved', 'Your chips and anything you owe on loans',
-    'Stopwatch records and time played', 'Your Effects switches (all go back on)'].forEach((t, i) => textAll(T, t, W / 2, 430 + i * 50, font(24), PAL.soft, null));
-  textAll(T, 'It cannot be undone.', W / 2, 720, font(26, true), PAL.amber, null);
+    'Stopwatch records and time played', 'Your Effects switches (all go back on)',
+    `Words you saved in this browser in My words (${store.myWords.length})`].forEach((t, i) => textAll(T, t, W / 2, 425 + i * 46, font(24), PAL.soft, null));
+  textAll(T, 'To keep your words, use Download dictionary in My words first.', W / 2, 712, font(22), PAL.amber, null);   // #MyWords
+  textAll(T, 'It cannot be undone.', W / 2, 752, font(26, true), PAL.amber, null);
   for (const b of ui.buttons) drawButton(T, b);
 }
 
@@ -2982,7 +3107,7 @@ const RULES = [
     'Each solved word gives you a free letter: one right letter is placed for you in another word. If that finishes a word too, you get another one.',
     'Every right letter you place earns 1 chip. Your chips are kept: they carry from board to board and from game to game, and are still there when you come back.',
     'Solved words stay on the board. Once every word is solved and the last reels land, a new board is dealt. Your score keeps adding up. Words do not come back until the list has been used up.',
-    'Score for each word: its number of letters x 10 x the level (Easy 1, Medium 2, Hard 3).' ] },
+    'Score for each word: its number of letters x 10 x its length (3 or 4 letters x1, 5 or 6 letters x2, 7 to 9 letters x3).' ] },
   { title: 'PLACING LETTERS', lines: [
     'A letter lands where its middle is, not where the pointer is. If its middle is in the gap between two boxes, it goes into the nearer one.',
     'A held letter spins the box under it until you let go. Move on without dropping and that box slows to a stop on a ?. On a hint box, a ? or a frown spins back to the hint after 5 seconds.',
@@ -2993,7 +3118,8 @@ const RULES = [
     'After a wrong letter, its box spins like a slot reel and lands on a frowny face. The frown stays until the right letter goes in.',
     'Locked letters cannot be moved.' ] },
   { title: 'GAME OPTIONS', lines: [
-    'Difficulty: Easy has short common words. Medium and Hard have longer words.',
+    'Difficulty: Easy picks 3 and 4 letter words, Medium 5 and 6, Hard 7 to 9.',
+    'Word length: switch any lengths from 3 to 9 on or off and mix them. A mix that is not Easy, Medium or Hard is Custom, with its own best score.',
     'Word boxes: how many words are on each board, from 1 to 12.',
     'Timer and Time limit: play against the clock. When it reaches zero, the game is over.',
     'Hints: move the pointer over a word and one of its letters shows in its box for 20 seconds, then fades away over 10 seconds. It only shows while that box is empty. Once it has gone, hover again to bring it back.',
@@ -3016,7 +3142,7 @@ const RULES = [
     'Fading tray: 10 seconds after each board is dealt, the letters in the tray go blank. Remember where they are. Picking one up shows it.',
     'Order lock: words must be solved in order, left to right, top to bottom. Words that are not open yet are dimmed and take no letters. Free and bought letters go into the open word.',
     'Suicide: every miss costs 1 chip, on top of anything else. At the betting reveal, each lost bet is one miss. Chips can go below zero.',
-    'Jumble: every right letter, bought ones too, throws the tray letters in the air and they land in new spots.',
+    'Jumble: every right letter, bought ones too, throws the tray letters in the air and they land in new spots. Not in the hint box. Catch one in the air if you can.',
     'Pausing with PERF or LOAN also pauses the word clock and the fading tray.' ] },
   { title: 'BETTING', lines: [
     'Turn Betting on at the setup screen. Each game then opens with a one-time betting phase: the BETTING switch on the bottom row is lit. No chips, or no bets? Just click it and play on.',
@@ -3032,6 +3158,7 @@ const RULES = [
     'A hunted word is not a miss. The huntress pops up, and the letter goes back to the tray, because the box still wants its own word.',
     'Each word can be hunted once a game. Every 2 hunted words in a game earn 1 chip, paid when your next game starts. One left over is not paid.',
     'Real words come from the dictionary built into the game, plus the word list you are playing. Bet words cannot be hunted.',
+    'Missing a real word? MY WORDS on the setup screen, or the book icon in the bottom row while hunting, lets you type it in. Save it in this browser (Reset all erases it), or download a dictionary with your words in it.',
     'PERF shows the words you have hunted. Game Over shows how many could have been hunted, and the WORDS page marks hunted words in amber.',
     'Each word that counts also sends a burning half chip into CHIPS. It is paid when your next game starts. Every hunt also gets a pink skull (see MARKS AND READOUTS).' ] },
   { title: 'ON THE SCREEN', lines: [
@@ -3136,12 +3263,13 @@ const PERF_KEY = 'wordgame.perf.v1';
 // #Perf | uses: nothing | used by: loadStore
 function blankStore() {
   return { v: 1, hits: 0, misses: 0, games: 0, words: 0, len: {}, wpmBest: 0, wpmSum: 0, wpmGames: 0,
-    best: { easy: 0, medium: 0, hard: 0 }, streakBest: 0, chips: 0,   // chips: the player's bank, kept between games
+    best: { easy: 0, medium: 0, hard: 0, custom: 0 }, streakBest: 0, chips: 0,   // chips: the player's bank, kept between games
     solved: {},     // every word ever solved: { n, best, total, timed, first, last, level }
     owed: 0,        // #Loan: chips owed on loans, grows 10% each new game until paid
     fx: Object.fromEntries(FX_LIST.map(([k]) => [k, true])),     // #Effects: every effect starts on
     watchShown: true,   // #Stopwatch display shown (the clock runs either way)
     pointerLed: true,   // #Pointer LED readout shown beside the mouse during play
+    myWords: [],        // #MyWords: real words the player added that the dictionary lacked (Hunt accepts them)
     boardTimes: {},     // #Stopwatch: per level and word count, e.g. 'easy-8': { n, total, best } in ms
     timePlayed: 0,      // #Stopwatch: all games' time from first letter to game end, in ms
     hunted: 0, huntFinds: 0, huntChips: 0, huntPending: 0, huntPossible: 0, huntGames: 0, huntLongest: '',   // #Hunt: all-time totals; huntPending = chips for the next game
@@ -3161,7 +3289,8 @@ function loadStore() {
     if (!s.solved || typeof s.solved !== 'object') s.solved = {};
     s.fx = Object.assign(blankStore().fx, d.fx);
     if (!s.boardTimes || typeof s.boardTimes !== 'object') s.boardTimes = {};
-    if (!s.huntWords || typeof s.huntWords !== 'object') s.huntWords = {};   // #Hunt   // #Effects: saved switches; any new effect starts on
+    if (!s.huntWords || typeof s.huntWords !== 'object') s.huntWords = {};   // #Hunt
+    if (!Array.isArray(s.myWords)) s.myWords = [];                          // #MyWords   // #Effects: saved switches; any new effect starts on
     console.log('[WordGame] Progress loaded:', s);
     return s;
   } catch (err) {
@@ -3301,7 +3430,7 @@ function perfLines() {
     else out.push({ k: 'plain', t: 'Stopwatch: starts when you pick up your first letter.' }); }
   out.push({ k: 'head', t: 'All time' });
   const best = Object.assign({}, s.best); best[settings.level] = Math.max(best[settings.level], game.score);
-  out.push({ k: 'plain', t: `Best scores: Easy ${best.easy}   ·   Medium ${best.medium}   ·   Hard ${best.hard}` });
+  out.push({ k: 'plain', t: `Best scores: Easy ${best.easy}   ·   Medium ${best.medium}   ·   Hard ${best.hard}   ·   Custom ${best.custom || 0}` });   // #Lengths
   const fast = {};
   for (const [L, e] of Object.entries(s.len)) if (e.best) fast[L] = e.best;
   for (const w of p.words) if (!fast[w.len] || w.ms < fast[w.len]) fast[w.len] = w.ms;
@@ -3488,6 +3617,7 @@ function loadBuiltin() {
     cv.addEventListener('click', onClick);
   }
   window.addEventListener('resize', resize);
+  window.addEventListener('keydown', onDictKey);   // #MyWords: typing a word
   resize();
   markAll();
   requestAnimationFrame(frame);
