@@ -183,7 +183,7 @@ const settings = { level: 'easy', lengths: [3, 4], freshPick: true, boxes: 8,   
     // #Lengths: level follows lengths (a preset name, or 'custom')
   timed: false, time: 120, hints: true, freeLetter: true, betting: false, hunt: false, loan: false, sound: true, volume: 3,
   missLimit: 0, rateFloor: 0, wordClock: 0, fadeTray: false, orderLock: false, suicide: false, jumble: false, suddenDeath: false,   // restrictors: 0 / false = Off
-  taLetters: 30, clues: true };   // #TimeAttack: how many letters in the tray; #Clues: on
+  taLetters: 30, clues: true, achieve: true };   // #Achieve: on   // #TimeAttack: how many letters in the tray; #Clues: on
 // --------------------------------------------------------------- #Clues ("One of these words means ...")
 // A short description for each built-in word (Easy only for now). When the player clicks the ? button, or does not move the
 // pointer for CLUE_IDLE_MS, the top strip shows the description of one random unsolved word on the board. One clue, then the
@@ -213,6 +213,101 @@ function giveClue(how) {
   stripSay(`One of these words means "${WORD_DESC[bx.word]}"`, 'info');
   console.log(`[WordGame] Clue ${game.cluesGiven} (${how === 'idle' ? 'pointer still ' + Math.round(CLUE_IDLE_MS / 1000) + ' s' : '? button'}): "${bx.word}" of ${open.length} unsolved`);
   layoutPlay(); markAll();
+}
+// --------------------------------------------------------------- #Achieve (achievements / trophies)
+// 50 achievements, each won once ever and saved with progress (Sudden Death wipes them with the rest). Each pays chips by how
+// hard it is. Checked twice a second during play; a win sets off a jackpot: marquee light show, police beacons, chips flying in,
+// the top strip announces it. Setup switch: TROPHIES (bottom window). The Trophies button lists them all.
+// [id, name, goal, what it counts, target, chips]
+const ACHIEVEMENTS = [
+  ['words1', 'First Word', 'Spell your first word', 'words', 1, 1],
+  ['words10', 'Ten Down', 'Spell 10 words in all', 'words', 10, 1],
+  ['words25', 'Quarter Century', 'Spell 25 words in all', 'words', 25, 3],
+  ['words50', 'Half a Hundred', 'Spell 50 words in all', 'words', 50, 3],
+  ['words100', 'Centurion', 'Spell 100 words in all', 'words', 100, 5],
+  ['words250', 'Wordsmith', 'Spell 250 words in all', 'words', 250, 5],
+  ['words500', 'Word Machine', 'Spell 500 words in all', 'words', 500, 10],
+  ['words1000', 'Thousand Club', 'Spell 1000 words in all', 'words', 1000, 10],
+  ['words2500', 'Lexicon', 'Spell 2500 words in all', 'words', 2500, 25],
+  ['words5000', 'Living Dictionary', 'Spell 5000 words in all', 'words', 5000, 25],
+  ['diff10', 'Variety', 'Solve 10 different words', 'diff', 10, 1],
+  ['diff50', 'Collector', 'Solve 50 different words', 'diff', 50, 3],
+  ['diff100', 'Hundred Different', 'Solve 100 different words', 'diff', 100, 5],
+  ['diff250', 'Wide Reader', 'Solve 250 different words', 'diff', 250, 10],
+  ['diff500', 'Word Hoard', 'Solve 500 different words', 'diff', 500, 10],
+  ['diff1000', 'Walking Library', 'Solve 1000 different words', 'diff', 1000, 25],
+  ['boards1', 'First Puzzle', 'Clear your first board', 'boards', 1, 1],
+  ['boards5', 'Five Boards', 'Clear 5 boards', 'boards', 5, 3],
+  ['boards10', 'Ten Boards', 'Clear 10 boards', 'boards', 10, 5],
+  ['boards25', 'Board Breaker', 'Clear 25 boards', 'boards', 25, 10],
+  ['boards50', 'Board Boss', 'Clear 50 boards', 'boards', 50, 10],
+  ['boards100', 'Hundred Boards', 'Clear 100 boards', 'boards', 100, 25],
+  ['streak10', 'Steady Hand', 'Get 10 letters right in a row', 'streak', 10, 1],
+  ['streak25', 'Hot Streak', 'Get 25 letters right in a row', 'streak', 25, 3],
+  ['streak50', 'On Fire', 'Get 50 letters right in a row', 'streak', 50, 5],
+  ['streak100', 'Untouchable', 'Get 100 letters right in a row', 'streak', 100, 10],
+  ['game5', 'Warm Up', 'Spell 5 words in one game', 'game', 5, 1],
+  ['game10', 'Big Game', 'Spell 10 words in one game', 'game', 10, 3],
+  ['game20', 'Marathon', 'Spell 20 words in one game', 'game', 20, 5],
+  ['game40', 'Unstoppable', 'Spell 40 words in one game', 'game', 40, 10],
+  ['hunt1', 'First Hunt', 'Hunt your first word', 'hunt', 1, 1],
+  ['hunt10', 'Tracker', 'Hunt 10 words in all', 'hunt', 10, 3],
+  ['hunt50', 'Hunter', 'Hunt 50 words in all', 'hunt', 50, 5],
+  ['hunt100', 'Big Game Hunter', 'Hunt 100 words in all', 'hunt', 100, 10],
+  ['hunt250', 'Apex Predator', 'Hunt 250 words in all', 'hunt', 250, 25],
+  ['games1', 'Welcome', 'Play your first game', 'games', 1, 1],
+  ['games10', 'Regular', 'Play 10 games', 'games', 10, 3],
+  ['games50', 'Devoted', 'Play 50 games', 'games', 50, 10],
+  ['games100', 'Lifer', 'Play 100 games', 'games', 100, 25],
+  ['minutes30', 'Half an Hour', 'Play for 30 minutes in all', 'minutes', 30, 3],
+  ['minutes120', 'Two Hours', 'Play for 120 minutes in all', 'minutes', 120, 5],
+  ['long71', 'Big Word', 'Solve a word of 7 letters or more', 'long7', 1, 3],
+  ['long91', 'Giant Word', 'Solve a 9-letter word', 'long9', 1, 5],
+  ['long25_25', 'Long Hauler', 'Solve 25 different words of 7+ letters', 'long25_', 25, 10],
+  ['chips50', 'Stacked', 'Hold 50 chips at once', 'chips', 50, 3],
+  ['chips100', 'High Roller', 'Hold 100 chips at once', 'chips', 100, 5],
+  ['ta5', 'Quick Hands', 'Make 5 words in one Time attack', 'ta', 5, 3],
+  ['ta15', 'Speed Demon', 'Make 15 words in one Time attack', 'ta', 15, 5],
+  ['clue1', 'Need a Hint', 'Use your first clue', 'clue', 1, 1],
+  ['mywords1', 'Word Inventor', 'Add a word to My words', 'mywords', 1, 1]];
+const ACH_POLICE_MS = 4000;           // how long the police beacons flash for an achievement (1000 = 1 second)
+const ACH_GAP_MS = 3000;              // at least this long between two achievement jackpots
+let achPoliceUntil = 0, achLast = 0, achCheckAt = 0, achOpen = false;
+// #Achieve | uses: store, game | used by: achCheck. Live numbers: saved totals plus this game's (until the game is saved)
+function achStats() {
+  const p = game.perf || {}, live = game.screen === 'play' && game.perf && !game.perf.committed, h = game.hunt;
+  const solved = Object.keys(store.solved), boards = Object.values(store.boardTimes || {}).reduce((a, e) => a + (e.n || 0), 0);
+  return { words: store.words + (live ? game.spelled : 0), diff: solved.length, boards, streak: Math.max(store.streakBest, p.streakBest || 0),
+    game: game.spelled || 0, hunt: store.hunted + (live && h ? h.found.length : 0), games: store.games, minutes: (store.timePlayed || 0) / 60000,
+    long7: solved.filter(w => w.length >= 7).length, long9: solved.filter(w => w.length >= 9).length, long25_: solved.filter(w => w.length >= 7).length,
+    chips: game.chips || 0, ta: game.ta ? game.ta.words || 0 : 0, clue: game.cluesGiven || 0, mywords: store.myWords.length };
+}
+// #Achieve | uses: ACHIEVEMENTS, achStats, store.ach, settings.achieve, saveChips, spawnChips, stripSay, startShow, sfx, saveStore | used by: frame
+function achCheck(now) {
+  if (!settings.achieve || game.screen !== 'play' || game.over || now < achCheckAt || now - achLast < ACH_GAP_MS) return;
+  achCheckAt = now + 500;
+  const st = achStats(), won = store.ach || (store.ach = {});
+  const a = ACHIEVEMENTS.find(([id, , , stat, t]) => !won[id] && st[stat] >= t); if (!a) return;
+  const [id, name, goal, stat, t, pay] = a;
+  won[id] = Date.now(); achLast = now; achPoliceUntil = now + ACH_POLICE_MS;
+  game.chips += pay; saveChips(`achievement "${name}" (${goal}): +${pay}`);
+  spawnChips('in', pay, W / 2, MARQUEE.y + MARQUEE.h + 40);
+  stripSay(`ACHIEVEMENT: "${name}" (${goal}). +${pay} ${pay === 1 ? 'chip' : 'chips'}`, 'good');
+  startShow('word'); sfx('word'); saveStore();
+  console.log(`[WordGame] Achievement ${Object.keys(won).length}/${ACHIEVEMENTS.length}: "${name}" (${stat} ${Math.floor(st[stat])} >= ${t}), +${pay} chips; chips ${game.chips}`);
+}
+// #Achieve #Draw | uses: ACHIEVEMENTS, store.ach, backdrop, drawFrame, textAll, font, PAL, drawButton | used by: drawSetup
+function drawAch(T) {
+  backdrop(T, 0.65, 'drawAch');
+  drawFrame(T, 330, 160, 1260, 790);
+  const won = store.ach || {}, n = Object.keys(won).length;
+  textAll(T, 'TROPHIES', W / 2, 212, font(38, true), PAL.brassText, null, 'center', 5);
+  textAll(T, `${n} of ${ACHIEVEMENTS.length} won`, W / 2, 250, font(19), PAL.soft, null);
+  ACHIEVEMENTS.forEach(([id, name, goal, , , pay], k) => {
+    const col = k < 25 ? 0 : 1, x = 375 + col * 600, y = 290 + (k % 25) * 21, on = !!won[id];
+    textAll(T, `${on ? '\u2605' : '\u00b7'} ${name}: ${goal} (${pay})`, x, y, font(15, on), on ? PAL.brassText : PAL.soft, null, 'left');
+  });
+  for (const b of ui.buttons) drawButton(T, b);
 }
 const SUICIDE_COST = 1;               // Suicide restrictor: chips taken for every miss
 const FADE_TRAY_MS = 10000;          // Fading tray: letters go blank this long after a board is dealt
@@ -1098,7 +1193,10 @@ function drawMarquee(T) {
   let colr = PAL.brassText;
   const hm = game.screen === 'play' && game.strip;   // a status / hunt / solved-word message takes the strip for STRIP_MS, then the strip comes back
   if (hm) { s = hm.text; colr = hm.kind === 'good' ? PAL.good : hm.kind === 'bad' ? PAL.bad : PAL.amber; }
-  textAll(T, s.toUpperCase(), W / 2, MARQUEE.y + MARQUEE.h / 2 + 2, font(34, true), colr, null, 'center', 4);
+  const up = s.toUpperCase(), room = MARQUEE.w - 80;   // measured as drawn (fonts differ between computers): step down until it fits the strip
+  let px = 34, tr = 4; T.col.font = font(px, true);
+  while (px > 14 && T.col.measureText(up).width + tr * up.length > room) { px--; tr = px >= 26 ? 4 : px >= 20 ? 2 : 1; T.col.font = font(px, true); }
+  textAll(T, up, W / 2, MARQUEE.y + MARQUEE.h / 2 + 2, font(px, true), colr, null, 'center', tr);
 }
 // #Core #Draw | uses: game (strip, stripQ, betMsg), STRIP_MS, STRIP_MAX, markDirty, MARQUEE | used by: say, huntFlash, checkBox, startGame
 // Top-strip messages: each shows STRIP_MS in the marquee, then the next one waiting, then the regular strip comes back.
@@ -1179,11 +1277,13 @@ function drawSetup(T) {
   ['MISS LIMIT', 'HIT RATE FLOOR', 'WORD CLOCK', 'FADING TRAY', 'ORDER LOCK', 'SUICIDE', 'JUMBLE', 'SUDDEN DEATH'].forEach((t, k) => textAll(T, t, 1255, rry(k), f2, c, null, 'left', 2));
   ['DIFFICULTY', 'WORD LENGTH', 'WORD BOXES', 'TIMER', 'TIME LIMIT', 'HINTS', 'FREE LETTER', 'BETTING', 'HUNT', 'TIME ATTACK', 'CLUES'].forEach((t, k) => textAll(T, t, 150, ry(k), f, c, null, 'left', 3));
   if (settings.hunt) drawCrosshair(T, 290, ry(8), 17);   // #Hunt: small crosshair beside HUNT while it is on
-  const over = rulesPage >= 0 || wordsPage >= 0 || fxOpen || resetOpen || dictOpen || taOpen || sdAsk || modOpen;   // a panel covers the setup screen
+  const over = rulesPage >= 0 || wordsPage >= 0 || fxOpen || resetOpen || dictOpen || taOpen || sdAsk || modOpen || achOpen;   // a panel covers the setup screen
   if (!over) for (const b of ui.buttons) drawButton(T, b);
   drawReport(T);
   if (!over) textAll(T, 'SOUND', 860, TRAY.y + TRAY.h - 48, font(26, true), PAL.brassText, null, 'left', 3);
   if (!over) textAll(T, 'LOAN', 860, TRAY.y + TRAY.h - 112, font(26, true), PAL.brassText, null, 'left', 3);
+  if (!over) textAll(T, 'TROPHIES', 860, TRAY.y + TRAY.h - 176, font(26, true), PAL.brassText, null, 'left', 3);   // #Achieve switch
+  if (achOpen) drawAch(T);
   if (rulesPage >= 0) drawRules(T);
   if (wordsPage >= 0) drawWordsPanel(T);
   if (fxOpen) drawFx(T);
@@ -1493,7 +1593,8 @@ function layoutSetup() {
   const B = [];
   if (dictOpen) { ui.buttons = dictButtons(() => { dictOpen = false; layoutSetup(); markAll(); }); return; }   // #MyWords panel open
   if (taOpen) { ui.buttons = taButtons(); return; }   // #TimeAttack panel open
-  if (modOpen) { ui.buttons = modButtons(); return; }   // #Modding panel open
+  if (modOpen) { ui.buttons = modButtons(); return; }
+  if (achOpen) { ui.buttons = [{ x: 810, y: 870, w: 300, h: 60, label: 'Close', sel: true, act: () => { achOpen = false; layoutSetup(); markAll(); } }]; return; }   // #Achieve panel   // #Modding panel open
   if (sdAsk) { ui.buttons = [   // #SuddenDeath: the one question before it can be switched on
     { x: 640, y: 704, w: 300, h: 60, label: 'Yes, turn it on', sel: true, act: () => { settings.suddenDeath = true; closeSdAsk(); console.log('[WordGame] Sudden Death switched on'); layoutSetup(); markAll(); } },
     { x: 980, y: 704, w: 300, h: 60, label: 'No', act: () => { closeSdAsk(); layoutSetup(); markAll(); } }]; return; }
@@ -1575,6 +1676,10 @@ function layoutSetup() {
   B.push({ x: 1250, y: TRAY.y + TRAY.h - 204, w: 175, h: 56, label: 'My words', act: () => { dictOpen = true; dict.msg = null; layoutSetup(); markAll(); } });   // #MyWords
   B.push({ x: 1435, y: TRAY.y + TRAY.h - 204, w: 175, h: 56, label: 'Modding', act: openMod });   // #Modding
   B.push({ x: 1250, y: TRAY.y + TRAY.h - 140, w: 175, h: 56, label: 'Effects', act: () => { fxOpen = true; layoutSetup(); markAll(); } });   // #Effects
+  const ay = TRAY.y + TRAY.h - 204;          // #Achieve: TROPHIES switch above LOAN, Trophies button above Rules
+  B.push({ x: 1000, y: ay, w: 110, h: 56, label: 'On', sel: settings.achieve, act: () => { settings.achieve = true; layoutSetup(); markAll(); } });
+  B.push({ x: 1120, y: ay, w: 110, h: 56, label: 'Off', sel: !settings.achieve, act: () => { settings.achieve = false; layoutSetup(); markAll(); } });
+  B.push({ x: 1620, y: ay, w: 190, h: 56, label: 'Trophies', act: () => { achOpen = true; layoutSetup(); markAll(); } });
   B.push({ x: 1620, y: TRAY.y + TRAY.h - 140, w: 190, h: 56, label: 'Rules', act: () => { rulesPage = 0; layoutSetup(); markAll(); } });
   B.push({ x: 1494, y: sy, w: 116, h: 56, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
   B.push({ x: 1620, y: TRAY.y + TRAY.h - 76, w: 190, h: 56, label: 'Reset all', act: () => { resetOpen = true; layoutSetup(); markAll(); } });   // #Reset (asks first)
@@ -1849,7 +1954,7 @@ function onUp(e) {
     const huntW = (c && box.cells[c.i] == null) ? huntWordFor(box, c.i, t.ch) : null;   // #Hunt: a different real word, not a miss
     if (settings.hunt) console.log(`[WordGame] Hunt check: "${t.ch.toUpperCase()}" dropped -> ${huntWhy(c0, c, box, t.ch, huntW)}`);   // provenance: why it did or did not count
     if (settings.hunt) { const f = huntFlashFor(c0, c, box, t.ch, huntW); if (f) huntFlash(f[0], f[1]); }   // #Hunt: and on screen, in the top strip
-    if (huntW) huntFound(huntW, t, c);
+    if (huntW) { huntFound(huntW, t, c); game.perf.hits++; ledDirty(); }   // #Hunt #Pointer: a hunt is a good drop: counts on the hits (not the right-in-a-row streak)
     else if (c && box.cells[c.i] == null) {           // wrong letter on an empty cell = miss
       game.perf.misses++; game.perf.streak = 0; sfx('thunk', { delay: FALL_MS / 1000 });
       if (!settings.suicide) stripSay(`Miss: ${t.ch.toUpperCase()} doesn't go there`, 'bad');   // top strip (Suicide says its own miss)
@@ -2052,6 +2157,7 @@ function frame() {
     }
     if (!game.trayBlankShown && trayBlank()) { game.trayBlankShown = true; markDirty(TRAY); }   // Fading tray goes blank
     if (game.clueReady && settings.clues && now - clueIdleAt > CLUE_IDLE_MS && !clueBlocked()) giveClue('idle');   // #Clues: pointer still too long
+    achCheck(now);                         // #Achieve
     if (settings.wordClock && !game.perfOpen && !game.over) {   // word clock: game time, so PERF pauses it
       const l = wordClockLeft();
       if (l != null) {
@@ -2821,7 +2927,7 @@ function drawMod(T) {
 // and a real light in the shader (uPolice): a rotating beam sweeps the cabinet and the lens dust, the halo flares as it swings past.
 // Effects switch 'police' turns them off.
 const POLICE = { R: 19, SPIN_MS: 800, X: MARQUEE.x - 38, Y: MARQUEE.y + MARQUEE.h / 2 };
-function policeOn() { return settings.suddenDeath && fx.police && (game.screen === 'setup' || game.screen === 'play'); }
+function policeOn() { return (settings.suddenDeath || performance.now() < achPoliceUntil) && fx.police && (game.screen === 'setup' || game.screen === 'play'); }   // #Achieve: a jackpot flashes them too
 function policeSpots() { return [{ x: POLICE.X, y: POLICE.Y, glass: ['#ff9a8a', '#d01208', '#5a0402'] }, { x: W - POLICE.X, y: POLICE.Y, glass: ['#9ac4ff', '#1240d8', '#03104a'] }]; }
 // #Police #Render | uses: policeOn, policeSpots, POLICE, W, H | used by: present (shader uPolice)
 function policeLights(now) {
@@ -4168,7 +4274,8 @@ function blankStore() {
     boardTimes: {},     // #Stopwatch: per level and word count, e.g. 'easy-8': { n, total, best } in ms
     timePlayed: 0,      // #Stopwatch: all games' time from first letter to game end, in ms
     hunted: 0, huntFinds: 0, huntChips: 0, huntPossible: 0, huntGames: 0, huntLongest: '',   // #Hunt: all-time totals
-    huntWords: {} };    // #Hunt: every word ever hunted: { n, first, last, level }
+    huntWords: {},      // #Hunt: every word ever hunted: { n, first, last, level }
+    ach: {} };          // #Achieve: achievements won: { id: when }
 }
 let storeOK = true;
 // #Perf | uses: PERF_KEY, blankStore | used by: startup (store)
