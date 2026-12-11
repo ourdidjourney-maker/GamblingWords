@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Katy's Gamble</title>
-<!-- Katy's Gamble v197 (the version is also GAME_VERSION in the code and the first line of the in-game log) -->
+<!-- Katy's Gamble v198 (the version is also GAME_VERSION in the code and the first line of the in-game log) -->
 <style>
 html,body{margin:0;height:100%;background:#050405;overflow:hidden}
 canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
@@ -20,7 +20,7 @@ canvas{position:absolute;left:0;top:0;touch-action:none;user-select:none}
 <div id="notice"></div>
 <input id="picker" type="file" accept=".json,application/json,text/plain">
 <script>
-const GAME_VERSION = 'v197';   // #Version: this build (hidden: the first line of the log, >_ ALL, and the note at the top of the file). Bump it with every build.
+const GAME_VERSION = 'v198';   // #Version: this build (hidden: the first line of the log, >_ ALL, and the note at the top of the file). Bump it with every build.
 // #LogPanel: every [WordGame] console line is also kept here (last 400), so the in-game LOG panel can show it. Set up first.
 const LOGBOOK = [];
 let logQuiet = false;   // #LogPanel: Logging Off in the LOG panel: the game's log and warning lines are skipped entirely (not built, kept or printed); errors still come through
@@ -129,6 +129,7 @@ console.log(`[WordGame] Katy's Gamble ${GAME_VERSION}`);   // #Version: the very
      #DPM      good (CPM, gold) and bad (IPM, red) drops per minute, left of WPM
      #WhiteHot  Effects: hover = letter text white-hot, carried = black, right drop cools in its box, back in the tray = own colour (whiteLevel)
      #Heartbeat  Effects: carrying a word-finishing letter plays HEART_MP3, louder near the winning spot; fades out on let-go (stepHeart)
+     #StateFile  Save state button (LOG panel): the whole game at that moment as a JSON file for bug reports (saveStateFile)
      #Version  GAME_VERSION at the top of the code: the build's number, the first line of the log and a note under <title>; bump it every build
      #Screws   four polished brass Phillips screws on every dialog's glass, one per corner (drawScrews, after the worn glass)
      #Reinforce  a smiley above the watch: grin and thumbs-up on a good drop, laughing on a bad one (drawn on a small reused canvas)
@@ -2958,7 +2959,48 @@ function logButtons() {
     { x: 1035, y: 860, w: 180, h: 60, label: 'Next', dis: pg >= pages - 1, act: () => { logView.page = pg + 1; re(); } },
     { x: 1235, y: 860, w: 130, h: 60, label: 'Copy', act: copyLog },
     { x: 1380, y: 860, w: 180, h: 60, label: 'Close', sel: true, act: () => { game.logOpen = false; logView.msg = null; closePerf(); } },
-    { x: 1330, y: 182, w: 230, h: 46, label: logQuiet ? 'Logging: Off' : 'Logging: On', sel: !logQuiet, act: toggleLogging }];   // #LogPanel: speed tests
+    { x: 1330, y: 182, w: 230, h: 46, label: logQuiet ? 'Logging: Off' : 'Logging: On', sel: !logQuiet, act: toggleLogging },   // #LogPanel: speed tests
+    { x: 360, y: 182, w: 230, h: 46, label: 'Save state', act: saveStateFile }];   // #StateFile: everything at this moment, as a file to send for a bug
+}
+// --------------------------------------------------------------- #StateFile (Save state button in the LOG panel)
+// One click saves everything about the game at this exact moment as a file (JSON): the version, every setting and effect, all saved
+// progress, the whole live game (boards, letters, scores, chips, timers, hunts, drops), the Mouse UI, every tunable number read from the
+// code itself (with its line), the full log and chip history. Send that file with a bug report: it shows exactly what the game held.
+// #StateFile | uses: GAME_VERSION, settings, fx, store, game, drag, lastPtr, girl, userVid, userPic, muiState, modScan, LOGBOOK, CHIP_LOG, mode, W, H | used by: the Save state button
+function stateClean(root) {   // makes anything safe to write: no loops, pictures and sound described instead of copied, big number lists shortened
+  const seen = new WeakSet();
+  return JSON.stringify(root, (k, v) => {
+    if (typeof v === 'function') return undefined;
+    if (v && typeof v === 'object') {
+      if (typeof HTMLElement !== 'undefined' && v instanceof HTMLElement) return `[${v.tagName.toLowerCase()} element]`;
+      if ((typeof ImageBitmap !== 'undefined' && v instanceof ImageBitmap) || (typeof OffscreenCanvas !== 'undefined' && v instanceof OffscreenCanvas)) return `[picture ${v.width}x${v.height}]`;
+      if (typeof CanvasRenderingContext2D !== 'undefined' && v instanceof CanvasRenderingContext2D) return '[drawing surface]';
+      if (typeof AudioNode !== 'undefined' && v instanceof AudioNode) return '[sound part]';
+      if (typeof AudioBuffer !== 'undefined' && v instanceof AudioBuffer) return `[sound ${v.duration.toFixed(1)} s]`;
+      if (ArrayBuffer.isView(v)) return v.length <= 64 ? Array.from(v) : `[${v.length} numbers]`;
+      if (v instanceof Map) return Object.fromEntries([...v].slice(0, 500).map(([a, b]) => [String(a), b]));
+      if (v instanceof Set) return [...v].slice(0, 500);
+      if (seen.has(v)) return '[already listed above]';
+      seen.add(v);
+    }
+    return v;
+  }, 1);
+}
+function saveStateFile() {
+  const at = new Date(), stamp = at.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const snap = {
+    about: { game: "Katy's Gamble", version: GAME_VERSION, savedAt: at.toString(), browser: navigator.userAgent, screen: { w: innerWidth, h: innerHeight, scene: { W, H } }, view: mode },
+    settings, effects: fx, mouseUI: muiState(), progress: store, game, carried: drag, pointer: lastPtr,
+    media: { clipPlaying: girl.on, yourVideo: { loaded: !!userVid.getAttribute('src'), ready: userVid.readyState, volume: userVid.volume, muted: userVid.muted, paused: userVid.paused }, yourPicture: { frames: userPic.frames ? userPic.frames.length : 0 } },
+    tunables: (() => { try { return modScan().map(e => ({ name: e.name, value: e.val, line: e.line, section: e.section })); } catch (e) { return 'could not be read: ' + e; } })(),
+    log: LOGBOOK, chipLog: CHIP_LOG,
+  };
+  let json; try { json = stateClean(snap); } catch (e) { console.error('[WordGame] Save state: the game could not be written out:', e); logView.msg = 'The state could not be saved here.'; layoutPlay(); markAll(); return; }
+  const name = `Katys Gamble state ${GAME_VERSION} ${stamp}.json`, a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  console.log(`[WordGame] Save state: "${name}" (${Math.round(json.length / 1024)} KB)`);
+  logView.msg = `State saved as a file: ${name}`; layoutPlay(); markAll();
 }
 // #LogPanel | uses: logQuiet, store.logQuiet, saveStore, layoutPlay, markAll | used by: the Logging button. Kept between visits.
 function toggleLogging() {
@@ -4857,7 +4899,7 @@ const RULES = [
     'BUY LETTER: spend 10 chips to have one right letter placed for you. You need the full 10 chips. It never goes into a word you bet on.',
     'Bottom row, right: ? (a clue), the book (My words, while hunting), BUY LETTER, BETTING, the red 88 (the Mouse UI panel), >_ (the log), PERF and END GAME.',
     'PERF: pauses the game, shows how you are doing and opens Effects. End Game: finishes a game that has no timer, and a Time attack round.',
-    '>_ opens the log and pauses the game. CHIPS lists every chip change: when, from how many to how many, and why. ALL lists every game message. COPY copies it so you can paste it anywhere. Logging Off stops the game writing its messages, to test speed; problems still show.',
+    '>_ opens the log and pauses the game. CHIPS lists every chip change: when, from how many to how many, and why. ALL lists every game message. COPY copies it so you can paste it anywhere. SAVE STATE saves everything about the game at that moment as a file: send it with a bug. Logging Off stops the game writing its messages, to test speed; problems still show.',
     'When a game ends, the panel says why, with your score. Play Again starts a new game with the same settings. Menu goes back to the setup screen.',
     'Solve a word and a showgirl pops up over the tray to clap. Solve another and she starts again.',
     'If your browser cannot show the 3D look, the game is shown flat with a note at the top. Everything still plays the same.' ] },
