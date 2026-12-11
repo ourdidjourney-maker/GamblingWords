@@ -1702,20 +1702,21 @@ function layoutPlay() {
   if (settings.loan) B.push({ x: 672, y: BOTTOM_BAR.y, w: 122, h: BOTTOM_BAR.h, label: 'Loan', act: openLoan });
   // right-hand buttons, packed right to left from the window edge (10 px apart)
   const R = [];
-  if (settings.clues && !game.ta) R.push({ w: 56, label: '?', dis: !!clueBlocked(), act: () => giveClue('click') });   // #Clues: one clue per solved word
-  if (settings.hunt && !game.betPhase) R.push({ w: 56, label: '', icon: 'book', act: openDict });   // #MyWords: next to the Hunt crosshair; hidden until betting is over
-  R.push({ w: 150, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter });
+  if (settings.clues && !game.ta) R.push({ w: 46, label: '?', dis: !!clueBlocked(), act: () => giveClue('click') });   // #Clues: one clue per solved word
+  if (settings.hunt && !game.betPhase) R.push({ w: 46, label: '', icon: 'book', act: openDict });   // #MyWords: next to the Hunt crosshair; hidden until betting is over
+  R.push({ w: 130, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter });
   if (settings.betting) R.push({ w: 130, label: 'Betting', sel: game.betPhase, dis: !game.betPhase, act: endBetPhase });
-  R.push({ w: 56, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
-  R.push({ w: 100, label: 'Watch', sel: store.watchShown, act: toggleWatch });   // #Stopwatch: show / hide (the clock keeps running)
-  R.push({ w: 56, label: '>_', act: openLog });   // #LogPanel: the in-game log
-  R.push({ w: 100, label: 'PERF', act: openPerf });
-  if (!settings.timed || game.ta) R.push({ w: 145, label: 'End Game', act: () => endGame('button') });   // #TimeAttack: always a way out
+  R.push({ w: 46, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
+  R.push({ w: 90, label: 'Watch', sel: store.watchShown, act: toggleWatch });   // #Stopwatch: show / hide (the clock keeps running)
+  R.push({ w: 46, label: '>_', act: openLog });   // #LogPanel: the in-game log
+  R.push({ w: 90, label: 'PERF', act: openPerf });
+  if (!settings.timed || game.ta) R.push({ w: 125, label: 'End Game', act: () => endGame('button') });   // #TimeAttack: always a way out
+  const RG = 6;                            // gap between bottom-row buttons, px (6: everything fits with Loan, Betting, Clues and Hunt all on)
   let x = 1840;
-  for (let k = R.length - 1; k >= 0; k--) { x -= R[k].w; B.push(Object.assign({ x, y: BOTTOM_BAR.y, h: BOTTOM_BAR.h }, R[k])); x -= 10; }
-  if (x + 10 < CHIPS.x + CHIPS.w + 10) console.error('[WordGame] Bottom row too wide: buttons start at x', x + 10, 'but CHIPS ends at', CHIPS.x + CHIPS.w);
-  HUNT_ICON.x = Math.round((CHIPS.x + CHIPS.w + x + 10) / 2);   // #Hunt: middle of the gap between CHIPS and the first button
-  if (x + 10 - (CHIPS.x + CHIPS.w) < 2 * HUNT_ICON.r + 4) console.error('[WordGame] Bottom row: no room for the Hunt crosshair, gap', x + 10 - (CHIPS.x + CHIPS.w));
+  for (let k = R.length - 1; k >= 0; k--) { x -= R[k].w; B.push(Object.assign({ x, y: BOTTOM_BAR.y, h: BOTTOM_BAR.h }, R[k])); x -= RG; }
+  if (x + RG < CHIPS.x + CHIPS.w + 10) console.error('[WordGame] Bottom row too wide: buttons start at x', x + RG, 'but CHIPS ends at', CHIPS.x + CHIPS.w);
+  HUNT_ICON.x = Math.round((CHIPS.x + CHIPS.w + x + RG) / 2);   // #Hunt: middle of the gap between CHIPS and the first button
+  if (x + RG - (CHIPS.x + CHIPS.w) < 2 * HUNT_ICON.r + 4) console.error('[WordGame] Bottom row: no room for the Hunt crosshair, gap', x + RG - (CHIPS.x + CHIPS.w));
   ui.buttons = B;
 }
 // #Layout #Game | uses: startGame, toMenu | used by: endGame
