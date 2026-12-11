@@ -1201,7 +1201,7 @@ function drawMarquee(T) {
 // #Core #Draw | uses: game (strip, stripQ, betMsg), STRIP_MS, STRIP_MAX, markDirty, MARQUEE | used by: say, huntFlash, checkBox, startGame
 // Top-strip messages: each shows STRIP_MS in the marquee, then the next one waiting, then the regular strip comes back.
 // kind: 'info' amber (status), 'good' green, 'bad' red. At most STRIP_MAX wait; past that the oldest waiting one is dropped.
-const STRIP_MS = 3000, STRIP_MAX = 5;
+const STRIP_MS = 2000, STRIP_MAX = 5;
 function stripSay(text, kind = 'info') {
   if (!text || game.screen !== 'play') return;
   const q = game.stripQ || (game.stripQ = []);
@@ -1956,6 +1956,7 @@ function onUp(e) {
     if (settings.hunt) { const f = huntFlashFor(c0, c, box, t.ch, huntW); if (f) huntFlash(f[0], f[1]); }   // #Hunt: and on screen, in the top strip
     if (huntW) { huntFound(huntW, t, c); game.perf.hits++; ledDirty(); }   // #Hunt #Pointer: a hunt is a good drop: counts on the hits (not the right-in-a-row streak)
     else if (c && box.cells[c.i] == null) {           // wrong letter on an empty cell = miss
+      { const tr = game.tried || (game.tried = {}), key = c.b + ':' + c.i; if (!(tr[key] || (tr[key] = [])).includes(t.ch)) tr[key].push(t.ch); }   // #Pointer: letters tried on this cell
       game.perf.misses++; game.perf.streak = 0; sfx('thunk', { delay: FALL_MS / 1000 });
       if (!settings.suicide) stripSay(`Miss: ${t.ch.toUpperCase()} doesn't go there`, 'bad');   // top strip (Suicide says its own miss)
       if (settings.missLimit) { const left = settings.missLimit - game.perf.misses;   // the game ends past the limit
@@ -2018,6 +2019,7 @@ function dealBoard() {
   if (game.watch) { game.watch.boardStart = null; game.watch.boardEnd = null; markDirty(WATCH); }   // #Stopwatch: new board waits at 00:00.0
   game.boardAt = game.perf ? gameNow() : 0; game.trayBlankShown = false;   // Fading tray counts from here
   game.clueReady = true; clueIdleAt = performance.now();   // #Clues: a new board earns a clue
+  game.tried = {};                       // #Pointer: letters tried start over on each board
   layoutBoard();
   console.log(`[WordGame] Board ${game.board}: ${game.boxes.length} words, ${game.tiles.length} letters`);
   if (game.board > 1) stripSay(`Board ${game.board}: ${game.boxes.length} words`);   // top strip (board 1 has the game's opening message)   // the words actually dealt (the test board has 6)
@@ -2124,6 +2126,7 @@ function endGame(reason) {
 // next redraw), the decoded video clips not on screen (loaded again the next time one plays) and this game's word lists.
 // Effects still on screen are left to finish on their own.
 function flushGame(why) {
+  clearUserVid(why);                       // #UserVideo: a game ending flushes your video too
   const sheets = SEND.sheets.size; SEND.sheets.clear();
   const clips = [];
   for (const [kind, c] of Object.entries(POP_CLIPS)) {
@@ -2149,6 +2152,7 @@ function toMenu() {
 // #Core #Game | uses: SHOW, showT, bulbStrips, flyChips, stepChips, drag, DROP_GLOW_MS, FLARE_*, needPresent, cellGlowRect, game, game.perfOpen, settings, wordClockLeft, STATUS, trayBlank, TRAY, lay.cells, boxes' hintIdx/hintAt, HINT_LIT_MS, HINT_FADE_MS, tiles' glowAt, GLOW_MS, tileRect, endGame, dealBoard, layoutPlay, markDirty, boxDirtyRect, render, stepSettle, stepJumble, stepShowgirl | used by: requestAnimationFrame
 function frame() {
   const now = performance.now();
+  stepUserVid();                           // #UserVideo: every frame, so it also pauses when the game ends or a panel opens
   if (game.screen === 'play' && !game.over) {
     if (settings.timed && !game.perfOpen) {   // clock stands still while PERF is open
       const left = Math.max(0, game.endAt - now), sec = Math.ceil(left / 1000);
@@ -3358,12 +3362,14 @@ function girlScale(now) {
 // #Showgirl | uses: girlRectFull, girlScale | used by: drawShowgirl, present (shader uPop)
 // Her picture's box right now (scaled about its centre while popping), or null when not showing.
 function girlPicture(now) {
+  if (ledMode() >= 5) return null;              // #Pointer mode 5: the clip plays above the cursor readout instead
   const k = girlScale(now); if (k <= 0) return null;
   const r = girlRectFull(), w = r.w * k, h = r.h * k;
   return { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h };
 }
 // #Showgirl #Input | uses: girl, girlRectFull, SHOWGIRL, inRect | used by: onDown
-function girlBlocks(p) { if (!girl.on) return false; const r = girlRectFull(), f = SHOWGIRL.FRAME; return inRect(p, { x: r.x - f, y: r.y - f, w: r.w + 2 * f, h: r.h + 2 * f }); }
+function girlBlocks(p) { if (!girl.on || ledMode() >= 5) return false;   // #Pointer mode 5: no window on the tray
+  const r = girlRectFull(), f = SHOWGIRL.FRAME; return inRect(p, { x: r.x - f, y: r.y - f, w: r.w + 2 * f, h: r.h + 2 * f }); }
 // #Showgirl #Render | uses: girlRectFull, SHOWGIRL | used by: stepShowgirl, stopShowgirl
 function girlDirty() { const r = girlRectFull(), f = SHOWGIRL.FRAME + 8; return { x: r.x - f, y: r.y - f, w: r.w + 2 * f + SHOWGIRL.SHADOW + 12, h: r.h + 2 * f + SHOWGIRL.SHADOW + 12 }; }
 // #Showgirl #Hunt | uses: fx, girl, POP_CLIPS, popVideo, setVolume | used by: checkBox (every solved word: showgirl), huntFound (huntress)
@@ -3397,7 +3403,7 @@ function stepShowgirl(now) {
   else if (!girl.closeAt && v.paused && !v.ended) v.play().catch(() => {});
   if (!girl.closeAt && (v.ended || (v.duration && v.currentTime >= v.duration - 0.03))) girl.closeAt = now;
   if (girl.closeAt && now - girl.closeAt >= SHOWGIRL.POP_MS) { girl.on = false; girl.closeAt = 0; }
-  markDirty(girlDirty());
+  if (ledMode() >= 5) ledDirty(); else markDirty(girlDirty());   // #Pointer mode 5: only the small clip above the readout needs redrawing
 }
 // #Showgirl #Draw | uses: girlPicture, popVideo, SHOWGIRL, bevelRect, brass, rrPath, gray, mrStyle, inView | used by: drawScene
 // Shadow (offset down-right), raised brass frame, then her picture (the 3D view bends it like a curved screen).
@@ -3568,10 +3574,15 @@ function seg7Width(txt, dh) { return txt.split('').reduce((a, ch) => a + (/[\d ]
 // #Stopwatch #Pointer #Draw | uses: SEG7, mrStyle | used by: drawWatch, drawPointerLed, drawLedIcon
 // Seven-segment digits from (cx, cy), dh tall: lit segments in colour `on` (glowing in 3D), unlit ones faintly in `off`,
 // like a real 80s display. ' ' draws an unlit 8.
-function drawSeg7(T, txt, cx, cy, dh, on, off) {
+function drawSeg7(T, txt, cx, cy, dh, on, off, glow = 0) {   // glow: a soft halo of the lit colour, px (0 = none)
   const dw = dh * 0.52, th = Math.max(2.5, dh * 0.11);
   const seg = (k, sx, sy, sw, sh, lit) => {
-    for (const m of lit ? ['col', 'mr'] : ['col']) { const c = T[m]; c.fillStyle = m === 'col' ? (lit ? on : off) : mrStyle(0, 0.3, 0.9); c.fillRect(sx, sy, sw, sh); }
+    for (const m of lit ? ['col', 'mr'] : ['col']) {
+      const c = T[m], g = lit && glow && m === 'col'; c.fillStyle = m === 'col' ? (lit ? on : off) : mrStyle(0, 0.3, 0.9);
+      if (g) { c.shadowColor = on; c.shadowBlur = glow; }
+      c.fillRect(sx, sy, sw, sh);
+      if (g) { c.shadowBlur = 0; c.shadowColor = 'transparent'; }
+    }
   };
   for (const ch of txt) {
     if (/[\d ]/.test(ch)) {
@@ -3587,14 +3598,52 @@ function drawSeg7(T, txt, cx, cy, dh, on, off) {
 // --------------------------------------------------------------- #Pointer LED (good / bad drops riding beside the mouse pointer)
 // Classic red LED digits just right of the pointer during play: good drops (left) and bad drops (right) this game,
 // three digits each with unlit 8s showing. Switched with the LED icon on the start screen and in the play screen's bottom row.
-const POINTER_LED = { DH: 22, OFFY: 30, PAD: 7, GAP: 16 };   // OFFY: gap below the pointer (or below a carried letter)
+const POINTER_LED = {   // #Pointer: the readout that rides with the mouse (and the clip above it)
+  GAP_STEP: 6,                // how far one arrow-key press moves the readout and clip, px
+  GAP_MIN: 14,                // closest the readout and clip can come to the pointer, px
+  GAP_MAX: 200,               // furthest they can go from the pointer, px
+  DH: 22,                     // height of the red digits, px
+  OFFY: 44,                   // starting gap between the pointer and the readout below it (the clip mirrors it above), px
+  PAD: 7,                     // space inside each plate around the digits, px
+  GAP: 16,                    // space between the plates and between the digit groups, px
+  ALL: 0.7,                   // size of the amber and pink digits (share of DH)
+  ROW: 6,                     // gap between the top and bottom rows of digits, px
+  TRIED: 16,                  // size of the green letters tried, px
+  GLOW: 0,                    // glow around the digits (0 = off; it slows the game down)
+  PINK: '#ff5fd2',            // colour of the words-found / games-played digits
+  GREEN: '#3dff6a',           // colour of the letters tried
+  BEVEL: 3,                   // raised edge of the glass plates, px
+  SHEEN: 0.07,                // strength of the glass sheen over the plates
+};
 const lastPtr = { x: 0, y: 0, ok: false };   // the pointer's last spot in the scene
 // #Pointer | uses: POINTER_LED, lastPtr, drag, seg7Width | used by: drawPointerLed, onMove, onUp, toggleLed
 // A flat plate centred under the pointer (under the carried letter while dragging).
+// #Pointer | uses: store.pointerLed | used by: ledRect, drawPointerLed, toggleLed. Old saves kept true/false.
+// #Pointer | uses: store.ledGap, POINTER_LED | used by: ledRect, ledVideoRect, onLedKey. How far the readout (below) and the clip (above) sit from the pointer.
+function ledGap() { return Math.max(POINTER_LED.GAP_MIN, Math.min(POINTER_LED.GAP_MAX, store.ledGap ?? POINTER_LED.OFFY)); }
+// #Pointer #Input | uses: ledMode, ledGap, store.ledGap, dictShown, game, saveStore, ledDirty | used by: window keydown
+// Up arrow: the clip goes higher and the readout lower (further from the pointer); Down arrow: both come closer. Kept between visits.
+function onLedKey(e) {
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || ledMode() < 1 || game.screen !== 'play' || dictShown()) return;
+  e.preventDefault();
+  store.ledGap = Math.max(POINTER_LED.GAP_MIN, Math.min(POINTER_LED.GAP_MAX, ledGap() + (e.key === 'ArrowUp' ? 1 : -1) * POINTER_LED.GAP_STEP));
+  saveStore(); ledDirty();
+}
+function ledMode() { const m = store.pointerLed; return m === true ? 1 : m === false ? 0 : Math.max(0, Math.min(6, m | 0)); }   // 4: + words found and games played, left of the pointer; 5: + the clips play above the readout; 6: + your own video loops there
+// #Pointer | uses: game.tried, hitCell, lastPtr, drag | used by: ledRect, drawPointerLed. Wrong letters dropped on the cell under the pointer (mode 3).
+function ledTried() {
+  if (ledMode() < 3 || drag || !game.tried) return [];
+  const c = hitCell(lastPtr); return c ? game.tried[c.b + ':' + c.i] || [] : [];
+}
 function ledRect() {
-  const P = POINTER_LED, w = seg7Width('888', P.DH) * 2 + P.GAP + 2 * P.PAD, h = P.DH + 2 * P.PAD;
-  const y = drag ? drag.y + drag.s + 8 : lastPtr.y + P.OFFY;
-  return { x: Math.round(lastPtr.x - w / 2), y: Math.round(y), w, h };
+  const P = POINTER_LED, m = ledMode(), dh2 = Math.round(P.DH * P.ALL);
+  const w1 = seg7Width('888', P.DH) * 2 + P.GAP, w2 = m >= 2 ? seg7Width('88888', dh2) * 2 + P.GAP : 0;
+  const w = Math.max(w1, w2) + 2 * P.PAD, h = P.DH + 2 * P.PAD + (m >= 2 ? dh2 + P.ROW : 0);
+  const n = ledTried().length, tw = n ? P.TRIED + 2 * 4 : 0, th = n ? n * (P.TRIED + 2) + 8 : 0;   // letters tried: a column to the right
+  const lw = m >= 4 ? seg7Width('88888', dh2) + 2 * P.PAD : 0, lh = m >= 4 ? 2 * dh2 + P.ROW + 2 * P.PAD : 0;   // words found / games played: a plate to the left
+  const gw = (lw ? lw + P.GAP / 2 : 0) + w;   // the pink plate and the middle plate together are centred on the pointer; the letters-tried column hangs off the right without moving them
+  const y = drag ? drag.y + drag.s + 8 : lastPtr.y + ledGap(), lx = Math.round(lastPtr.x - gw / 2), x = lx + (lw ? lw + P.GAP / 2 : 0);
+  return { x: lx, y: Math.round(y), w: gw + (n ? P.GAP / 2 + tw : 0), h: Math.max(h, th, lh), px: x, pw: w, ph: h, tw, th, lw, lh, gw };
 }
 let ledLast = null;                   // #Pointer: where the plate was last drawn
 // #Pointer | uses: ledLast, ledShown, ledRect, markDirty | used by: onMove, onDown, onUp, toggleLed
@@ -3602,23 +3651,124 @@ let ledLast = null;                   // #Pointer: where the plate was last draw
 // (under the letter / under the pointer), so its old spot must always be repainted or a copy is left behind.
 function ledDirty() {
   if (ledLast) markDirty({ x: ledLast.x - 2, y: ledLast.y - 2, w: ledLast.w + 4, h: ledLast.h + 4 });
-  if (ledShown()) { const r = ledRect(); markDirty({ x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 4 }); } else ledLast = null;
+  if (ledVidLast) markDirty({ x: ledVidLast.x - 8, y: ledVidLast.y - 8, w: ledVidLast.w + 16, h: ledVidLast.h + 16 });   // mode 5: where the clip was
+  if (ledShown()) {
+    const r = ledRect(); markDirty({ x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 4 });
+    const v = ledVideoRect(); if (v) markDirty({ x: v.x - 8, y: v.y - 8, w: v.w + 16, h: v.h + 16 }); else ledVidLast = null;
+  } else { ledLast = null; ledVidLast = null; }
+}
+// --------------------------------------------------------------- #UserVideo (the player's own clip, LED mode 6)
+// Clicking the LED button onto mode 6 opens a file picker; the chosen video is kept in this browser (IndexedDB) and loops in the
+// box above the cursor all game (the showgirl / huntress take the box while they play). Starts silent; the mouse wheel sets its volume.
+// Switching the cursor system off, or the game ending, clears it (clearUserVid).
+const userVid = document.createElement('video'); userVid.loop = true; userVid.playsInline = true; userVid.muted = true; userVid.preload = 'auto';
+userVid.addEventListener('error', () => { if (userVid.getAttribute('src')) { console.error('[WordGame] Your video could not be played:', userVid.error); stripSay("That video can't be played here. Try an MP4 file.", 'bad'); } });
+const USER_VID_STEP = 0.1;            // how much one mouse-wheel notch changes your video's volume (0 to 1)
+// #UserVideo | uses: indexedDB | used by: saveUserVid, loadUserVid. One small database with one slot: the video file itself.
+function uvDb() { return new Promise((ok, bad) => { const q = indexedDB.open('katysgamble-video', 1); q.onupgradeneeded = () => q.result.createObjectStore('v'); q.onsuccess = () => ok(q.result); q.onerror = () => bad(q.error); }); }
+function saveUserVid(file) {
+  return uvDb().then(db => new Promise((ok, bad) => { const t = db.transaction('v', 'readwrite'); t.objectStore('v').put(file, 'clip'); t.oncomplete = ok; t.onerror = () => bad(t.error); }));
+}
+function loadUserVid() {
+  uvDb().then(db => { const q = db.transaction('v').objectStore('v').get('clip');
+    q.onsuccess = () => { if (q.result) { userVid.src = URL.createObjectURL(q.result); console.log(`[WordGame] Your video loaded from this browser (${Math.round(q.result.size / 1024)} KB, ${q.result.type || 'video'})`); } };
+    q.onerror = () => console.error('[WordGame] Your saved video could not be read:', q.error); })
+    .catch(e => console.error('[WordGame] This browser would not open the video storage:', e));
+}
+// #UserVideo | uses: userVid, uvDb | used by: toggleLed (switched off), flushGame (game over). Stops it, lets the file go, and deletes
+// the copy kept in this browser, so an old video never comes back or repeats.
+function clearUserVid(why) {
+  const had = !!userVid.getAttribute('src');
+  userVid.pause(); if (userVid.src.startsWith('blob:')) URL.revokeObjectURL(userVid.src); userVid.removeAttribute('src'); userVid.load();
+  uvDb().then(db => { const t = db.transaction('v', 'readwrite'); t.objectStore('v').delete('clip'); }).catch(() => {});
+  if (had) console.log(`[WordGame] Your video cleared (${why})`);
+}
+// #UserVideo | uses: saveUserVid, userVid, stripSay | used by: toggleLed (landing on mode 6). Cancel keeps the video you had.
+function pickUserVideo() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'video/*';
+  inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return;
+    if (userVid.src.startsWith('blob:')) URL.revokeObjectURL(userVid.src);
+    userVid.src = URL.createObjectURL(f); stripSay('Your video is in. Roll the mouse wheel for its volume.', 'good');
+    console.log(`[WordGame] Your video chosen: "${f.name}" (${Math.round(f.size / 1024)} KB, ${f.type || 'unknown type'})`);
+    saveUserVid(f).then(() => console.log('[WordGame] Your video saved in this browser'))
+      .catch(e => { console.error('[WordGame] Your video could not be saved for next time:', e); stripSay('Your video plays now, but this browser would not keep it for next time.', 'bad'); });
+  };
+  inp.click();
+}
+// #UserVideo | uses: ledMode, userVid, game, girl, ledDirty | used by: frame. Plays only while it can be seen; redraws its box.
+function stepUserVid() {
+  const show = ledMode() >= 6 && userVid.getAttribute('src') && game.screen === 'play' && !game.over && !game.perfOpen && !girl.on;
+  if (show) { if (userVid.paused) userVid.play().catch(() => {}); if (userVid.readyState >= 2) ledDirty(); }
+  else if (!userVid.paused) { userVid.pause(); ledDirty(); }
+}
+// #UserVideo #Input | uses: ledMode, userVid, store.userVidVol, saveStore, stripSay | used by: canvas wheel
+function onWheel(e) {
+  if (ledMode() < 6 || !userVid.getAttribute('src') || game.screen !== 'play') return;
+  e.preventDefault();
+  const v = Math.max(0, Math.min(1, Math.round(((store.userVidVol || 0) + (e.deltaY < 0 ? USER_VID_STEP : -USER_VID_STEP)) * 10) / 10));
+  store.userVidVol = v; saveStore(); userVid.volume = v; userVid.muted = v === 0;
+  stripSay(v === 0 ? 'Your video: sound off' : `Your video: volume ${Math.round(v * 10)}`, 'info');
+}
+let ledVidLast = null;                 // #Pointer #Showgirl: where the clip was last drawn above the readout (mode 5)
+// #Pointer #Showgirl | uses: ledMode, girl, girlScale, ledRect, POINTER_LED, lastPtr, drag | used by: ledDirty, drawPointerLed
+// Mode 5: the playing clip's picture above the pointer, as far above it as the readout is below it, so the round cursor stays clear (16:9; as wide as the readout; pops like the window).
+function ledVideoRect() {
+  if (ledMode() < 5) return null;
+  const own = !girl.on && ledMode() >= 6 && userVid.getAttribute('src') && userVid.readyState >= 2;   // #UserVideo: your own clip when no showgirl / huntress
+  if (!girl.on && !own) return null;
+  const k = own ? 1 : girlScale(performance.now()); if (k <= 0) return null;
+  const r = ledRect(), w = r.gw, h = Math.round(w * 9 / 16 * k);   // as wide as the pink and middle plates (it does not change size when the letters-tried column shows)
+  const bottom = drag ? drag.y - 8 : lastPtr.y - ledGap();   // mirrors the readout: as far above the pointer as the readout is below it (above a carried letter)
+  return { x: r.x, y: bottom - h, w, h };
 }
 // #Pointer | uses: store.pointerLed, game, lastPtr | used by: drawPointerLed, onMove, ledDirty
 function ledShown() { return store.pointerLed && game.screen === 'play' && !game.over && !game.perfOpen && lastPtr.ok && !!game.perf; }
-// #Pointer #Draw | uses: ledShown, ledRect, POINTER_LED, drawSeg7, seg7Width, game.perf, inView, rrPath, gray, mrStyle | used by: drawScene
+// #Pointer #Draw | uses: ledShown, ledRect, POINTER_LED, drawSeg7, seg7Width, game.perf, inView, rrPath, bevelRect | used by: drawScene
 function drawPointerLed(T) {
   if (!ledShown()) return;
   const r = ledRect(), P = POINTER_LED; ledLast = r; if (!inView(r.x, r.y, r.w, r.h)) return;
   const pad3 = n => String(Math.min(999, n)).padStart(3, ' ');
-  for (const [k, st] of [['col', '#140304'], ['hgt', gray(0.88)], ['mr', mrStyle(0, 0.4)]]) {   // a small dark glass plate with a thin red rim
-    const c = T[k]; rrPath(c, r.x, r.y, r.w, r.h, 6); c.fillStyle = st; c.fill();
-    if (k === 'col') { c.lineWidth = 1.5; c.strokeStyle = 'rgba(255,60,40,0.45)'; c.stroke(); }
+  const tried = ledTried(), mx = r.px, tx = mx + r.pw + P.GAP / 2;
+  const plates = [[mx, r.y, r.pw, r.ph]]; if (tried.length) plates.push([tx, r.y, r.tw, r.th]); if (r.lw) plates.push([r.x, r.y, r.lw, r.lh]);
+  for (const [px, py, pw, ph] of plates) {   // raised dark plates with a bevelled edge, smooth like glass (the cabinet lights glint on them), thin red rim
+    bevelRect(T, px, py, pw, ph, 6, P.BEVEL, 0.55, 0.88, '#140304', 0, 0.08);
+    rrPath(T.col, px, py, pw, ph, 6); T.col.lineWidth = 1.5; T.col.strokeStyle = 'rgba(255,60,40,0.45)'; T.col.stroke();
   }
   const on = '#ff2b1c', off = 'rgba(255, 40, 25, 0.12)', y = r.y + P.PAD;
   const good = pad3(game.perf.hits), bad = pad3(game.perf.misses);
-  drawSeg7(T, good, r.x + P.PAD, y, P.DH, on, off);
-  drawSeg7(T, bad, r.x + P.PAD + seg7Width(good, P.DH) + P.GAP, y, P.DH, on, off);
+  drawSeg7(T, good, mx + P.PAD, y, P.DH, on, off, P.GLOW);
+  drawSeg7(T, bad, mx + P.PAD + seg7Width(good, P.DH) + P.GAP, y, P.DH, on, off, P.GLOW);
+  if (ledMode() >= 2) {                      // all time: saved totals plus this game until it is saved; amber, smaller
+    const live = !game.perf.committed, dh2 = Math.round(P.DH * P.ALL), pad5 = n => String(Math.min(99999, n)).padStart(5, ' ');
+    const ag = pad5(store.hits + (live ? game.perf.hits : 0)), ab = pad5(store.misses + (live ? game.perf.misses : 0)), y2 = y + P.DH + P.ROW;
+    drawSeg7(T, ag, mx + P.PAD, y2, dh2, '#ffb020', 'rgba(255, 176, 32, 0.10)', P.GLOW);
+    drawSeg7(T, ab, mx + P.PAD + seg7Width(ag, dh2) + P.GAP, y2, dh2, '#ffb020', 'rgba(255, 176, 32, 0.10)', P.GLOW);
+  }
+  if (r.lw) {                                // left plate, pink: all-time words found (this game live), games played (finished, any mode)
+    const dh2 = Math.round(P.DH * P.ALL), pad5 = n => String(Math.min(99999, n)).padStart(5, ' '), live = !game.perf.committed;
+    drawSeg7(T, pad5(store.words + (live ? game.spelled || 0 : 0)), r.x + P.PAD, y, dh2, P.PINK, 'rgba(255, 95, 210, 0.10)', P.GLOW);
+    drawSeg7(T, pad5(store.games), r.x + P.PAD, y + dh2 + P.ROW, dh2, P.PINK, 'rgba(255, 95, 210, 0.10)', P.GLOW);
+  }
+  T.col.save(); T.col.shadowColor = P.GREEN; T.col.shadowBlur = P.GLOW;   // letters tried, stacked: bright green with the same glow
+  tried.forEach((ch, k) => textAll(T, ch.toUpperCase(), tx + r.tw / 2, r.y + 4 + P.TRIED / 2 + k * (P.TRIED + 2) + 1, `bold ${P.TRIED}px monospace`, P.GREEN, null, 'center'));
+  T.col.restore();
+  for (const [px, py, pw, ph] of plates) {   // the glass in front: the same faint diagonal sheen as the buttons' glass, over the digits
+    const c = T.col; c.save(); rrPath(c, px, py, pw, ph, 6); c.clip();
+    const g = c.createLinearGradient(px, py, px + Math.min(pw, ph * 3), py + ph);
+    g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.42, 'rgba(255,255,255,0)');
+    g.addColorStop(0.5, `rgba(255,255,255,${P.SHEEN})`); g.addColorStop(0.58, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.fillRect(px, py, pw, ph); c.restore();
+  }
+  const vr = ledVideoRect(); ledVidLast = vr;   // mode 5: the showgirl / huntress clip on its own little glass plate above the readout
+  if (vr) {
+    bevelRect(T, vr.x - 4, vr.y - 4, vr.w + 8, vr.h + 8, 6, P.BEVEL, 0.55, 0.88, '#140304', 0, 0.08);
+    rrPath(T.col, vr.x - 4, vr.y - 4, vr.w + 8, vr.h + 8, 6); T.col.lineWidth = 1.5; T.col.strokeStyle = 'rgba(255,60,40,0.45)'; T.col.stroke();
+    const v = girl.on ? popVideo() : userVid;   // #UserVideo: your clip when the showgirl / huntress are not playing
+    if (v.readyState >= 2) T.col.drawImage(v, vr.x, vr.y, vr.w, vr.h); else { T.col.fillStyle = '#000'; T.col.fillRect(vr.x, vr.y, vr.w, vr.h); }
+    const c = T.col, g = c.createLinearGradient(vr.x, vr.y, vr.x + Math.min(vr.w, vr.h * 3), vr.y + vr.h);
+    g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.42, 'rgba(255,255,255,0)'); g.addColorStop(0.5, `rgba(255,255,255,${P.SHEEN})`);
+    g.addColorStop(0.58, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(vr.x, vr.y, vr.w, vr.h);
+  }
 }
 // #Pointer #Draw | uses: drawSeg7, seg7Width | used by: drawButton (icon 'led')
 // The switch icon: a tiny red '88', lit when the readout is on.
@@ -3626,10 +3776,12 @@ function drawLedIcon(T, b) {
   const dh = Math.min(22, b.h * 0.46), w = seg7Width('88', dh);
   drawSeg7(T, '88', b.x + (b.w - w) / 2 + 3, b.y + (b.h - dh) / 2, dh, b.sel ? '#ff2b1c' : 'rgba(255, 60, 40, 0.35)', 'rgba(255, 40, 25, 0.10)');
 }
-// #Pointer | uses: store.pointerLed, saveStore, ledRect, markDirty, layoutSetup, layoutPlay, markAll | used by: LED icon buttons
-function toggleLed() {
-  store.pointerLed = !store.pointerLed; saveStore(); ledDirty();
-  console.log(`[WordGame] Pointer LED switched ${store.pointerLed ? 'on' : 'off'}`);
+// #Pointer | uses: store.pointerLed, ledMode, saveStore, ledDirty, layoutSetup, layoutPlay, markAll | used by: LED icon buttons
+function toggleLed() {   // each click adds one: 1 this game, 2 + all time, 3 + letters tried, 4 + words found / games played, 5 + clips above the readout, then off
+  store.pointerLed = (ledMode() + 1) % 7; saveStore(); ledDirty();
+  console.log(`[WordGame] Pointer LED: ${['off', 'this game', '+ all time', '+ letters tried', '+ words found and games played', '+ clips play above the readout', '+ your own video'][store.pointerLed]}`);
+  if (store.pointerLed === 6) pickUserVideo();   // #UserVideo: landing on mode 6 asks for a video (Cancel keeps the one you had)
+  if (store.pointerLed === 0) clearUserVid('cursor system switched off');   // #UserVideo: off clears it
   if (game.screen === 'play') layoutPlay(); else layoutSetup();
   markAll();
 }
@@ -4084,7 +4236,7 @@ const RULES = [
     'The tray at the bottom holds exactly the letters for the words on the board, no more and no less.',
     'Drag letters from the tray into the boxes. The right letter locks in for good and glows red hot, then cools down.',
     'A wrong letter falls into the box, rattles, then flies back to the tray. That counts as a miss.',
-    'Fill every letter of a word to solve it. Its boxes spin like slot reels and land on smileys.',
+    'Fill every letter of a word to solve it. Its boxes spin like slot reels through funny faces and land on smileys.',
     'Each solved word gives you a free letter: one right letter is placed for you in another word. If that finishes a word too, you get another one.',
     'Every right letter you place earns 1 chip. Your chips are kept: they carry from board to board and from game to game, and are still there when you come back.',
     'Solved words stay on the board. Once every word is solved and the last reels land, a new board is dealt. Your score keeps adding up. Words do not come back until the list has been used up.',
@@ -4096,7 +4248,7 @@ const RULES = [
     'The letter you are holding glows and lights up the machine around it.',
     'Dropping a letter on a box that is already filled, or anywhere away from the boxes, just sends it back to the tray. That is not a miss.',
     'A dropped letter falls into its box and clinks on its corners before it settles. A wrong one rattles, then flies back to the tray. A letter cannot be picked up while it is moving.',
-    'After a wrong letter, its box spins like a slot reel and lands on a frowny face. The frown stays until the right letter goes in.',
+    'After a wrong letter, its box spins like a slot reel and lands on a thinking face. It stays until the right letter goes in.',
     'Locked letters cannot be moved.' ] },
   { title: 'GAME OPTIONS', lines: [
     'Difficulty: Easy picks 3 and 4 letter words, Medium 5 and 6, Hard 7 to 9.',
@@ -4158,12 +4310,12 @@ const RULES = [
     'Betting, Hunt, hints, Free letter, Buy letter and the restrictors are off for a round, except Sudden Death. Your settings come back afterwards.',
     'Your words are kept and count toward your words solved. Chips do not change in Time attack yet.' ] },
   { title: 'ON THE SCREEN', lines: [
-    'Top: your score, the level, the board number and, with the Timer on, the time left. Messages flash up there for 3 seconds each: solved words with the points and chips they earned, hunts, payouts, bets, loans, misses and warnings. Then the usual strip comes back.',
+    'Top: your score, the level, the board number and, with the Timer on, the time left. Messages flash up there for 2 seconds each: solved words with the points and chips they earned, hunts, payouts, bets, loans, misses and warnings. Then the usual strip comes back.',
     'Bottom left: your hits and misses for all the games you have played.',
     'Bottom middle: the last message stays here, and what you owe on loans (Owed).',
     'CHIPS: how many chips you have. It flashes when a chip lands in it.',
     'BUY LETTER: spend 10 chips to have one right letter placed for you. You need the full 10 chips. It never goes into a word you bet on.',
-    'Bottom row, right: the book (My words, while hunting), BUY LETTER, BETTING, the red 88 (pointer LED), WATCH, >_ (the log), PERF and END GAME.',
+    'Bottom row, right: ? (a clue), the book (My words, while hunting), BUY LETTER, BETTING, the red 88 (the mouse readout), WATCH, >_ (the log), PERF and END GAME.',
     'PERF: pauses the game, shows how you are doing and opens Effects. End Game: finishes a game that has no timer, and a Time attack round.',
     '>_ opens the log and pauses the game. CHIPS lists every chip change: when, from how many to how many, and why. ALL lists every game message. COPY copies it so you can paste it anywhere.',
     'When a game ends, the panel says why, with your score. Play Again starts a new game with the same settings. Menu goes back to the setup screen.',
@@ -4175,7 +4327,7 @@ const RULES = [
     'Every hunt on a board puts a small pink skull beside the stopwatch, one side then the other.',
     'Every word you solve puts a white skull beside the board, left then right, climbing up from the bottom.',
     'A new skull burns for 10 seconds, cooling from white-hot to its colour, and glows while it cools. The skulls by the stopwatch and the board clear with each new board.',
-    'Under the mouse pointer: red LED numbers. Left is your good drops this game, right is your bad drops. The red 88 button on the setup screen, and in the bottom row during play, switches them on or off.',
+    'Next to the mouse pointer: the mouse readout. See THE MOUSE READOUT.',
     'The mouse pointer is a small dot. Its middle is the exact spot that picks up and drops letters.',
     'Skulls can be switched off in Effects. Hunts and solved words still count.' ] },
   { title: 'EFFECTS', lines: [
@@ -4184,12 +4336,28 @@ const RULES = [
     'Marquee light show, lens flare, lens dust, held letter light and red-hot glow are lights. Off, they stay dark.',
     'Coin-drop settle off: letters snap straight in. Flying chips off: CHIPS updates without chips flying (the burning half chip too).',
     'Slot-machine reels off: a solved word shows its smileys at once, without spinning.',
+    'Blur behind dialogs: the game goes soft and out of focus behind every panel. Worn glass on dialogs: each panel gets a used pane of glass, with fingerprints, smudges, scratches and dust, different every time it opens.',
     'Frowny reels off: the frown appears at once, without spinning.',
     'Hover reels off: boxes do not spin under a held letter.',
     'Showgirl or Huntress pop-up off: she does not appear. Jumble flight off: the letters swap spots at once.',
     'Skulls off: no skulls by the stopwatch, beside the board or in the counters. Hunts and solved words still count.',
     'Police lights off: the red and blue beacons that spin while Sudden Death is on stay dark.',
     '3D look off: the game is shown flat. This saves the most.' ] },
+  { title: 'THE MOUSE READOUT', lines: [
+    'A small glass readout rides with your mouse during play. It moves out of the way under a letter you carry, and curves with the screen like everything else.',
+    'Click the red 88 button (setup screen, or the bottom row during play). Each click adds one more part. The next click after 6 switches it off.',
+    '1: red numbers. Left is your good drops this game, right is your bad drops. A hunted word counts as a good drop.',
+    '2: adds an amber row underneath: your good and bad drops of all time.',
+    '3: adds green letters to the right: the wrong letters you have already tried on the box under your mouse. They start over with each new board.',
+    '4: adds a pink plate on the left: how many words you have found in all, and how many games you have played.',
+    '5: the showgirl and huntress clips play on a small screen above your mouse instead of in the middle.',
+    '6: asks for a video of your own. It loops above your mouse all game; the showgirl and huntress take over while they play. Roll the mouse wheel for its volume. Switching the readout off, or the game ending, clears it.',
+    'Up arrow: the clip goes higher and the readout lower. Down arrow: both come closer to your mouse. Your choice is remembered.' ] },
+  { title: 'CLUES AND TROPHIES', lines: [
+    'Clues: click ? in the bottom row, or keep the mouse still for 10 seconds. The top strip says what one of the words on the board means.',
+    'One clue, then the next only after you solve a word or a new board starts. No clue when only one word is left. CLUES on the setup screen switches them off.',
+    'Trophies: 50 achievements, each won once, ever. Each pays chips (1 to 25), by how hard it is: words spelled, boards cleared, letters right in a row, hunts and more.',
+    'Winning one sets off a jackpot: lights, police beacons and chips flying into CHIPS. TROPHIES on the setup screen switches them off; the Trophies button lists them all.' ] },
   { title: 'LOANS', lines: [
     'Turn LOAN on at the bottom of the setup screen. A LOAN button then appears on the bottom row during play.',
     'LOAN pauses the game and opens the loans panel. Choose an amount with \u2212 and +, then TAKE.',
@@ -4269,13 +4437,14 @@ function blankStore() {
     owed: 0,        // #Loan: chips owed on loans, grows 10% each new game until paid
     fx: Object.fromEntries(FX_LIST.map(([k]) => [k, true])),     // #Effects: every effect starts on
     watchShown: true,   // #Stopwatch display shown (the clock runs either way)
-    pointerLed: true,   // #Pointer LED readout shown beside the mouse during play
+    pointerLed: 1,      // #Pointer LED readout beside the mouse: 0 off, 1 this game, 2 + all time, 3 + letters tried on the cell under the pointer, 4 + words found / games played, 5 + clips above it
     myWords: [],        // #MyWords: real words the player added that the dictionary lacked (Hunt accepts them)
     boardTimes: {},     // #Stopwatch: per level and word count, e.g. 'easy-8': { n, total, best } in ms
     timePlayed: 0,      // #Stopwatch: all games' time from first letter to game end, in ms
     hunted: 0, huntFinds: 0, huntChips: 0, huntPossible: 0, huntGames: 0, huntLongest: '',   // #Hunt: all-time totals
     huntWords: {},      // #Hunt: every word ever hunted: { n, first, last, level }
-    ach: {} };          // #Achieve: achievements won: { id: when }
+    ach: {},            // #Achieve: achievements won: { id: when }
+    userVidVol: 0 };    // #UserVideo: your video's volume (0 = silent, up to 1); the video itself is kept in IndexedDB
 }
 let storeOK = true;
 // #Perf | uses: PERF_KEY, blankStore | used by: startup (store)
@@ -4657,9 +4826,12 @@ function loadBuiltin() {
     cv.addEventListener('pointerup', onUp);
     cv.addEventListener('pointercancel', onUp);
     cv.addEventListener('click', onClick);
+    cv.addEventListener('wheel', onWheel, { passive: false });   // #UserVideo volume
   }
+  loadUserVid(); userVid.volume = store.userVidVol || 0; userVid.muted = !store.userVidVol;   // #UserVideo: the video kept from last visit
   window.addEventListener('resize', resize);
   window.addEventListener('keydown', onDictKey);   // #MyWords: typing a word
+  window.addEventListener('keydown', onLedKey);    // #Pointer: arrow keys move the readout and clip closer / further
   resize();
   markAll();
   requestAnimationFrame(frame);
