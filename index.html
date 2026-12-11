@@ -1226,7 +1226,7 @@ function huntFlashFor(c0, c, box, ch, huntW) {
 // #Draw | uses: bevelRect, brass, textAll, font, PAL | used by: drawSetup, drawScene, drawOver, drawPerf
 // Deco buttons: black lacquer with a brass rim and brass lettering; selected = solid brass, black lettering.
 function drawButton(T, b) {
-  drawButtonBody(T, b); if (b.icon === 'led') drawLedIcon(T, b); else if (b.icon === 'book') drawBookIcon(T, b); }   // #Pointer: icon buttons
+  drawButtonBody(T, b); if (b.icon === 'led') drawLedIcon(T, b); else if (b.icon === 'book') drawBookIcon(T, b); else if (b.icon === 'watch') drawWatchIcon(T, b); }   // #Pointer: icon buttons
 function drawButtonBody(T, b) {
   const lbl = b.label.toUpperCase(), cx = b.x + b.w / 2, cy = b.y + b.h / 2 + 2;
   const fs = Math.min(28, b.h * 0.42);
@@ -1702,21 +1702,20 @@ function layoutPlay() {
   if (settings.loan) B.push({ x: 672, y: BOTTOM_BAR.y, w: 122, h: BOTTOM_BAR.h, label: 'Loan', act: openLoan });
   // right-hand buttons, packed right to left from the window edge (10 px apart)
   const R = [];
-  if (settings.clues && !game.ta) R.push({ w: 46, label: '?', dis: !!clueBlocked(), act: () => giveClue('click') });   // #Clues: one clue per solved word
-  if (settings.hunt && !game.betPhase) R.push({ w: 46, label: '', icon: 'book', act: openDict });   // #MyWords: next to the Hunt crosshair; hidden until betting is over
-  R.push({ w: 130, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter });
+  if (settings.clues && !game.ta) R.push({ w: 56, label: '?', dis: !!clueBlocked(), act: () => giveClue('click') });   // #Clues: one clue per solved word
+  if (!game.betPhase) R.push({ w: 56, label: '', icon: 'book', act: openDict });   // #MyWords: in every game (words added mid-game count from the next game); hidden until betting is over
+  R.push({ w: 150, label: 'Buy letter', dis: game.chips < BUY_COST, act: buyLetter });
   if (settings.betting) R.push({ w: 130, label: 'Betting', sel: game.betPhase, dis: !game.betPhase, act: endBetPhase });
-  R.push({ w: 46, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
-  R.push({ w: 90, label: 'Watch', sel: store.watchShown, act: toggleWatch });   // #Stopwatch: show / hide (the clock keeps running)
-  R.push({ w: 46, label: '>_', act: openLog });   // #LogPanel: the in-game log
-  R.push({ w: 90, label: 'PERF', act: openPerf });
-  if (!settings.timed || game.ta) R.push({ w: 125, label: 'End Game', act: () => endGame('button') });   // #TimeAttack: always a way out
-  const RG = 6;                            // gap between bottom-row buttons, px (6: everything fits with Loan, Betting, Clues and Hunt all on)
+  R.push({ w: 56, label: '', icon: 'led', sel: store.pointerLed, act: toggleLed });   // #Pointer LED switch
+  R.push({ w: 56, label: '', icon: 'watch', sel: store.watchShown, act: toggleWatch });   // #Stopwatch: show / hide (the clock keeps running); a clock icon, not the word, to save room
+  R.push({ w: 56, label: '>_', act: openLog });   // #LogPanel: the in-game log
+  R.push({ w: 100, label: 'PERF', act: openPerf });
+  if (!settings.timed || game.ta) R.push({ w: 145, label: 'End Game', act: () => endGame('button') });   // #TimeAttack: always a way out
   let x = 1840;
-  for (let k = R.length - 1; k >= 0; k--) { x -= R[k].w; B.push(Object.assign({ x, y: BOTTOM_BAR.y, h: BOTTOM_BAR.h }, R[k])); x -= RG; }
-  if (x + RG < CHIPS.x + CHIPS.w + 10) console.error('[WordGame] Bottom row too wide: buttons start at x', x + RG, 'but CHIPS ends at', CHIPS.x + CHIPS.w);
-  HUNT_ICON.x = Math.round((CHIPS.x + CHIPS.w + x + RG) / 2);   // #Hunt: middle of the gap between CHIPS and the first button
-  if (x + RG - (CHIPS.x + CHIPS.w) < 2 * HUNT_ICON.r + 4) console.error('[WordGame] Bottom row: no room for the Hunt crosshair, gap', x + RG - (CHIPS.x + CHIPS.w));
+  for (let k = R.length - 1; k >= 0; k--) { x -= R[k].w; B.push(Object.assign({ x, y: BOTTOM_BAR.y, h: BOTTOM_BAR.h }, R[k])); x -= 10; }
+  if (x + 10 < CHIPS.x + CHIPS.w + 10) console.error('[WordGame] Bottom row too wide: buttons start at x', x + 10, 'but CHIPS ends at', CHIPS.x + CHIPS.w);
+  HUNT_ICON.x = Math.round((CHIPS.x + CHIPS.w + x + 10) / 2);   // #Hunt: middle of the gap between CHIPS and the first button
+  if (x + 10 - (CHIPS.x + CHIPS.w) < 2 * HUNT_ICON.r + 4) console.error('[WordGame] Bottom row: no room for the Hunt crosshair, gap', x + 10 - (CHIPS.x + CHIPS.w));
   ui.buttons = B;
 }
 // #Layout #Game | uses: startGame, toMenu | used by: endGame
@@ -2038,7 +2037,7 @@ function startGame() {
   const ta = taNext; taNext = false; taLast = ta;           // #TimeAttack: Launch asked for a round (Play Again repeats the last kind)
   const taKeep = ta ? taBegin() : null;   // #TimeAttack: this round's forced settings (put back by taEnd)
   Object.assign(game, { screen: 'play', score: 0, board: 0, spelled: 0, over: null, used: new Set(), shownSec: settings.time,
-    ta: taKeep ? { keep: taKeep, words: 0 } : null, sdHit: null, strip: null, stripQ: [], perf: newPerf(), perfOpen: false, chips: store.chips || 0, betMsg: '', betPhase: settings.betting,
+    ta: taKeep ? { keep: taKeep, words: 0 } : null, addedNow: new Set(), sdHit: null, strip: null, stripQ: [], perf: newPerf(), perfOpen: false, chips: store.chips || 0, betMsg: '', betPhase: settings.betting,
     boxes: [], skulls: [], wordSkulls: [], counterFire: {}, hunt: { found: [], prior: new Set(), finds: 0, paidFor: 0, boardPaid: 0 } });   // #Hunt: words hunted this game, possible words of boards already played   // chips come from the saved bank; #Bet: one-time opening phase
   flyChips.length = 0; fireParts.length = 0;   // #Hunt: no fire left over
   gameNo++;   // #ChipLog: game number this visit
@@ -2700,7 +2699,8 @@ let huntListArrays = null, huntListSet = new Set();
 // #Hunt | uses: HUNT_SET, words | used by: huntWordFor, huntPossibleList
 // A real word: in the built-in dictionary, or in the word list in use (a loaded list's words count too).
 function huntIsWord(w) {
-  if (HUNT_SET.has(w) || store.myWords.includes(w)) return true;   // #MyWords: words the player added count too
+  if (HUNT_SET.has(w)) return true;
+  if (store.myWords.includes(w)) return !(game.screen === 'play' && game.addedNow && game.addedNow.has(w));   // #MyWords: words the player added count too, from the game after the one they were added in
   if (!huntListArrays || huntListArrays[0] !== words.easy || huntListArrays[1] !== words.medium || huntListArrays[2] !== words.hard) {
     huntListArrays = [words.easy, words.medium, words.hard];
     huntListSet = new Set([...words.easy, ...words.medium, ...words.hard]);
@@ -3349,6 +3349,10 @@ for (const c of Object.values(POP_CLIPS)) {
 const girl = { on: false, at: 0, closeAt: 0, plays: 0, clip: 'showgirl' };   // the pop-up window; clip = which one it plays
 // #Showgirl | uses: girl, POP_CLIPS | used by: stopShowgirl, stepShowgirl, drawShowgirl
 function popVideo() { return POP_CLIPS[girl.clip].video; }
+// #Speed #Showgirl #UserVideo | used by: stepShowgirl, stepUserVid. True when a video has moved to a new picture since it was last drawn:
+// clips run at about 24 to 30 pictures a second while the screen refreshes about 60 times, so redrawing only on a new picture halves the work.
+const vidLastT = new WeakMap();
+function vidNewFrame(v) { const t = v.currentTime; if (vidLastT.get(v) === t) return false; vidLastT.set(v, t); return true; }
 // #Showgirl | uses: SHOWGIRL, W, TRAY | used by: girlPicture, girlBlocks
 function girlRectFull() { const h = SHOWGIRL.HEIGHT, w = Math.round(h * 16 / 9); return { x: Math.round(W / 2 - w / 2), y: Math.round(TRAY.y + (TRAY.h - h) / 2), w, h }; }
 // #Showgirl | uses: girl, SHOWGIRL | used by: girlPicture
@@ -3395,7 +3399,7 @@ function startShowgirl(kind = 'showgirl') {
 }
 // #Showgirl | uses: girl, popVideo, markDirty, girlDirty | used by: startGame, toMenu, setFx
 function stopShowgirl() { if (!girl.on) return; popVideo().pause(); girl.on = false; girl.closeAt = 0; markDirty(girlDirty()); }
-// #Showgirl #Core | uses: girl, popVideo, game.perfOpen, SHOWGIRL, markDirty, girlDirty | used by: frame
+// #Showgirl #Core | uses: girl, popVideo, vidNewFrame, game.perfOpen, SHOWGIRL, markDirty, girlDirty, ledMode, ledDirty | used by: frame
 // Pauses with PERF and LOAN, closes when the clip ends, and redraws the window while it is up.
 function stepShowgirl(now) {
   if (!girl.on) return;
@@ -3404,6 +3408,8 @@ function stepShowgirl(now) {
   else if (!girl.closeAt && v.paused && !v.ended) v.play().catch(() => {});
   if (!girl.closeAt && (v.ended || (v.duration && v.currentTime >= v.duration - 0.03))) girl.closeAt = now;
   if (girl.closeAt && now - girl.closeAt >= SHOWGIRL.POP_MS) { girl.on = false; girl.closeAt = 0; }
+  const popping = now - girl.at < SHOWGIRL.POP_MS || girl.closeAt || !girl.on;   // the window is opening or closing: every frame, so the pop stays smooth
+  if (!popping && !vidNewFrame(v)) return;                                          // #Speed: same picture as last time, nothing to redraw
   if (ledMode() >= 5) ledDirty(); else markDirty(girlDirty());   // #Pointer mode 5: only the small clip above the readout needs redrawing
 }
 // #Showgirl #Draw | uses: girlPicture, popVideo, SHOWGIRL, bevelRect, brass, rrPath, gray, mrStyle, inView | used by: drawScene
@@ -3699,7 +3705,7 @@ function pickUserVideo() {
 // #UserVideo | uses: ledMode, userVid, game, girl, ledDirty | used by: frame. Plays only while it can be seen; redraws its box.
 function stepUserVid() {
   const show = ledMode() >= 6 && userVid.getAttribute('src') && game.screen === 'play' && !game.over && !game.perfOpen && !girl.on;
-  if (show) { if (userVid.paused) userVid.play().catch(() => {}); if (userVid.readyState >= 2) ledDirty(); }
+  if (show) { if (userVid.paused) userVid.play().catch(() => {}); if (userVid.readyState >= 2 && vidNewFrame(userVid)) ledDirty(); }   // #Speed: redraw only on a new picture
   else if (!userVid.paused) { userVid.pause(); ledDirty(); }
 }
 // #UserVideo #Input | uses: ledMode, userVid, store.userVidVol, saveStore, stripSay | used by: canvas wheel
@@ -3809,13 +3815,15 @@ function onDictKey(e) {
 }
 // #MyWords | uses: dictOpen, game, closePerf, layoutSetup, markAll | used by: onDictKey, Close button
 function closeDict() { if (dictOpen) { dictOpen = false; layoutSetup(); markAll(); } else { game.dictOpen = false; closePerf(); } }
-// #MyWords | uses: dict, store.myWords, HUNT_SET, huntIsWord, saveStore | used by: Save button, Enter
+// #MyWords | uses: dict, store.myWords, HUNT_SET, huntIsWord, saveStore, game.addedNow, stripSay | used by: Save button, Enter
 function saveMyWord() {
   const w = dict.text;
   if (w.length < 3) { dict.msg = { k: 'bad', t: 'Type a word of 3 to 9 letters first.' }; return markAll(); }
   if (huntIsWord(w)) { dict.msg = { k: 'warn', t: `${w.toUpperCase()} is already a word the game knows.` }; return markAll(); }
   store.myWords.push(w); saveStore();
-  dict.msg = { k: 'ok', t: `${w.toUpperCase()} saved in this browser. Hunt counts it from now on.` }; dict.text = '';
+  const mid = game.screen === 'play' && !game.over;   // added during a game: it counts from the next game, so it can't be used to win this one
+  if (mid) { (game.addedNow || (game.addedNow = new Set())).add(w); stripSay(`${w.toUpperCase()} added. It counts from your next game.`, 'info'); }
+  dict.msg = { k: 'ok', t: mid ? `${w.toUpperCase()} saved. It counts from your next game.` : `${w.toUpperCase()} saved in this browser. Hunt counts it from now on.` }; dict.text = '';
   console.log(`[WordGame] My words: added "${w}" (${store.myWords.length} saved in this browser)`);
   markAll();
 }
@@ -3868,6 +3876,21 @@ function drawBookIcon(T, b) {
       c.lineTo(cx + s * w, cy + h * 0.85); c.quadraticCurveTo(cx + s * w * 0.5, cy + h * 0.65, cx, cy + h * 0.9); c.closePath(); c.fillStyle = page; c.fill(); }
     c.fillStyle = spine; c.fillRect(cx - 1.5, cy - h * 0.8, 3, h * 1.7);
     if (k === 'col') { c.fillStyle = 'rgba(60,50,30,0.55)'; for (const s of [-1, 1]) for (let i = 0; i < 3; i++) c.fillRect(cx + s * w * 0.25 - (s < 0 ? w * 0.6 : 0), cy - h * 0.35 + i * h * 0.35, w * 0.6, 1.5); }
+  }
+}
+
+// #Stopwatch #Draw | uses: gray, mrStyle | used by: drawButton (icon 'watch')
+// The watch icon: a cream clock face with a brass rim and two dark hands.
+function drawWatchIcon(T, b) {
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2 + 1, r = Math.min(b.w, b.h) * 0.3;
+  for (const [k, face, rim, hand] of [['col', '#efe6d2', '#a8873e', '#2a2216'], ['hgt', gray(0.92), gray(0.95), gray(0.93)], ['mr', mrStyle(0, 0.5), mrStyle(1, 0.3), mrStyle(0, 0.5)]]) {
+    const c = T[k];
+    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = face; c.fill();
+    c.lineWidth = 2.5; c.strokeStyle = rim; c.stroke();
+    c.fillStyle = rim; c.fillRect(cx - 2.5, cy - r - 5, 5, 4);                       // crown on top
+    c.lineCap = 'round'; c.strokeStyle = hand;
+    c.lineWidth = 2.2; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx, cy - r * 0.72); c.stroke();          // minute hand
+    c.lineWidth = 2.6; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + r * 0.45, cy + r * 0.15); c.stroke(); // hour hand
   }
 }
 
